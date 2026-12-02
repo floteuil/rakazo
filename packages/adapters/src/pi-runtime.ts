@@ -26,6 +26,7 @@ import {
   type ToolCallTracker,
 } from "./loop-guards.js";
 import { OmniRouteInferenceTransport } from "./omniroute-transport.js";
+import { getOpenRouterCatalogMap, resolveRuntimeModelDescriptor } from "./openrouter-models.js";
 import { PiAiInferenceTransport } from "./pi-ai-transport.js";
 import { PiRuntimeCredentialStore, toOAuthCredential } from "./pi-credentials.js";
 import { computeSessionAffinityKey } from "./prefix-caching.js";
@@ -264,9 +265,10 @@ export class CanonicalAgentRuntime implements AgentRuntime {
               queue.push({ type: "text", text: chunk.text });
             } else if (chunk.type === "tool_call" && chunk.toolCall) {
               const tc = chunk.toolCall;
-              const existingIdx = tc.id ? pendingToolCalls.findIndex((p) => p && p.id === tc.id) : -1;
-              const index =
-                existingIdx >= 0 ? existingIdx : (tc.index ?? pendingToolCalls.length);
+              const existingIdx = tc.id
+                ? pendingToolCalls.findIndex((p) => p && p.id === tc.id)
+                : -1;
+              const index = existingIdx >= 0 ? existingIdx : (tc.index ?? pendingToolCalls.length);
               if (!pendingToolCalls[index]) {
                 pendingToolCalls[index] = {
                   id: tc.id || `${request.runId}:tool_${index}`,
@@ -310,18 +312,19 @@ export class CanonicalAgentRuntime implements AgentRuntime {
 
           for (const rawCall of pendingToolCalls) {
             if (!rawCall || !rawCall.name) continue;
-            const repairResult = availableToolNames.length > 0
-              ? repairToolCallName(rawCall.name, availableToolNames)
-              : { name: rawCall.name, repaired: false, original: rawCall.name };
+            const repairResult =
+              availableToolNames.length > 0
+                ? repairToolCallName(rawCall.name, availableToolNames)
+                : { name: rawCall.name, repaired: false, original: rawCall.name };
 
             const resolvedName = repairResult.name;
             const isExecutable = Boolean(
               request.executeTool ||
-              toolByName.has(resolvedName) ||
-              resolvedName === "request_takeover" ||
-              resolvedName === "run_subagent" ||
-              resolvedName === "tool_search" ||
-              resolvedName === "nod_tool_search",
+                toolByName.has(resolvedName) ||
+                resolvedName === "request_takeover" ||
+                resolvedName === "run_subagent" ||
+                resolvedName === "tool_search" ||
+                resolvedName === "nod_tool_search",
             );
 
             if (isExecutable) {
@@ -585,7 +588,14 @@ export class PiAgentRuntime implements AgentRuntime {
             ? (process.env.PI_DEFAULT_MODEL ?? "deepseek/deepseek-v4-flash-0731")
             : request.model.id;
         const models = modelsForRequest(request, provider);
-        const model = models.getModel(provider, modelId) ?? models.getModel("openrouter", modelId);
+        if (
+          !models.getModel(provider, modelId) &&
+          !models.getModel("openrouter", modelId) &&
+          (provider === "openrouter" || provider === "scripted")
+        ) {
+          await getOpenRouterCatalogMap();
+        }
+        const model = resolveRuntimeModelDescriptor(models, provider, modelId);
         if (!model) {
           queue.push({ type: "text", text: `Unknown model ${provider}/${modelId}` });
           queue.push({ type: "done" });
@@ -618,11 +628,15 @@ export class PiAgentRuntime implements AgentRuntime {
           threadId: request.threadId || "default-thread",
         });
 
+        const safeOutputCap = Math.min(16384, model.maxTokens || 16384);
         const agent = new Agent({
           streamFn: (m, ctx, options) =>
             models.streamSimple(m, ctx, {
               ...options,
-              maxTokens: Math.max(options?.maxTokens ?? 0, 16384),
+              maxTokens: Math.min(
+                Math.max(options?.maxTokens ?? 0, safeOutputCap),
+                model.maxTokens || 16384,
+              ),
               reasoning: options?.reasoning ?? "low",
               onPayload: (payload: unknown) => {
                 if (
@@ -639,11 +653,13 @@ export class PiAgentRuntime implements AgentRuntime {
           getApiKey: async () => apiKey,
           transformContext: async (messages) =>
             delimitUntrustedAgentMessages(
-              pruneColdCacheAgentMessages(pruneComputerScreenshotContext(messages), {
-                sessionKey: piSessionKey,
-                provider: model.provider,
-                model: model.id,
-              }),
+              asymmetricCompactAgentMessages(
+                pruneColdCacheAgentMessages(pruneComputerScreenshotContext(messages), {
+                  sessionKey: piSessionKey,
+                  provider: model.provider,
+                  model: model.id,
+                }),
+              ),
             ),
           initialState: {
             systemPrompt:
@@ -1973,6 +1989,67 @@ export function pruneColdCacheAgentMessages(
 }
 
 /**
+ * Compactage asymétrique des messages `AgentMessage` au-delà de `maxMessages` (défaut 50) :
+ * sanctuarise 100 % des messages humains (`user`) et les `protectTailCount` derniers messages,
+ * tout en élaguant les longs résultats d'outils/narrations intermédiaires sans briser la parité
+ * des paires toolCall/toolResult.
+ */
+export function asymmetricCompactAgentMessages(
+  messages: AgentMessage[],
+  options: { maxMessages?: number; protectTailCount?: number; maxMiddleChars?: number } = {},
+): AgentMessage[] {
+  const { maxMessages = 50, protectTailCount = 10, maxMiddleChars = 600 } = options;
+  if (!Array.isArray(messages) || messages.length <= maxMessages) return messages;
+
+  const tailStartIndex = Math.max(0, messages.length - protectTailCount);
+  let transformed: AgentMessage[] | undefined;
+
+  for (let i = 0; i < tailStartIndex; i += 1) {
+    const message = messages[i];
+    if (!message || message.role === "user") continue;
+
+    if (message.role === "toolResult") {
+      const textParts = message.content.filter((p) => p.type === "text");
+      if (textParts.length === 0) continue;
+      const combined = textParts.map((p) => p.text).join("\n");
+      if (combined.length <= maxMiddleChars) continue;
+      const nonText = message.content.filter((p) => p.type !== "text");
+      transformed ??= [...messages];
+      transformed[i] = {
+        ...message,
+        content: [
+          {
+            type: "text",
+            text: `${combined.slice(0, maxMiddleChars).trim()}…\n[Résultat d'outil antérieur compacté]`,
+          },
+          ...nonText,
+        ],
+      };
+    } else if (message.role === "assistant" && Array.isArray(message.content)) {
+      const hasToolCalls = message.content.some((p) => p.type === "toolCall");
+      if (hasToolCalls) continue;
+      const textParts = message.content.filter((p) => p.type === "text");
+      const combined = textParts.map((p) => p.text).join("\n");
+      if (combined.length <= maxMiddleChars) continue;
+      const nonText = message.content.filter((p) => p.type !== "text");
+      transformed ??= [...messages];
+      transformed[i] = {
+        ...message,
+        content: [
+          {
+            type: "text",
+            text: `${combined.slice(0, 400).trim()}…\n[Synthèse intermédiaire conservée]`,
+          },
+          ...nonText,
+        ],
+      };
+    }
+  }
+
+  return transformed ?? messages;
+}
+
+/**
  * Encapsule les messages `toolResult` externes/MCP/compétences apprises dans `<untrusted_tool_result>`
  * juste avant l'envoi au LLM par `PiAgentRuntime`, tout en préservant l'objet JSON compacté brut
  * dans `agent.state.messages` et `tool.execute()` pour l'interface et la télémétrie.
@@ -1986,7 +2063,8 @@ export function delimitUntrustedAgentMessages(
     const message = messages[index];
     if (!message || message.role !== "toolResult") continue;
     if ("isError" in message && message.isError) continue;
-    const toolName = "toolName" in message && typeof message.toolName === "string" ? message.toolName : "";
+    const toolName =
+      "toolName" in message && typeof message.toolName === "string" ? message.toolName : "";
     const textParts = message.content.filter((part) => part.type === "text");
     if (textParts.length === 0) continue;
     const combinedText = textParts.map((part) => part.text).join("\n");

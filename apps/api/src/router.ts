@@ -31,6 +31,7 @@ import {
   expireComputerControl,
   getConnectorReadinessMap,
   hasActiveComputerControl,
+  inspectOpenRouterModel,
   isSupermemoryEnabled,
   listPiCatalog,
   type PiOAuthLogins,
@@ -335,6 +336,9 @@ export function createRouter(deps: RouterDeps) {
         );
         return { ok: true as const };
       }),
+      inspectOpenRouter: authed.models.inspectOpenRouter.handler(async ({ input }) => {
+        return inspectOpenRouterModel(input.slug);
+      }),
     },
     bots: {
       list: authed.bots.list.handler(async ({ context }) => repos.listBots(context.actor)),
@@ -516,7 +520,9 @@ export function createRouter(deps: RouterDeps) {
           status: r.status,
           prompt: r.task.prompt,
         }));
-        const duplicateRun = input.text ? findDuplicateActiveRun(activeRunsMapped, input.text) : null;
+        const duplicateRun = input.text
+          ? findDuplicateActiveRun(activeRunsMapped, input.text)
+          : null;
         if (duplicateRun) {
           return { taskId: duplicateRun.taskId, runId: duplicateRun.id, seq: 0 };
         }
@@ -1683,7 +1689,8 @@ export function createRouter(deps: RouterDeps) {
           return {
             toolName: eff.kind,
             ok,
-            error: errStr ?? (eff.status !== "completed" ? `Effect status: ${eff.status}` : undefined),
+            error:
+              errStr ?? (eff.status !== "completed" ? `Effect status: ${eff.status}` : undefined),
             timestamp: eff.createdAt,
           };
         });
@@ -1725,7 +1732,9 @@ export function createRouter(deps: RouterDeps) {
           gateways: {
             omniroute: omnirouteHealth,
             openrouter: {
-              configured: Boolean(deps.env.openRouterKey?.trim() || process.env.OPENROUTER_API_KEY?.trim()),
+              configured: Boolean(
+                deps.env.openRouterKey?.trim() || process.env.OPENROUTER_API_KEY?.trim(),
+              ),
             },
           },
           configuredConnectors: getConnectorReadinessMap(process.env),

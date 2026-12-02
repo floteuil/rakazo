@@ -35,6 +35,7 @@ import {
   isSovereignTool,
   isWithinQuietHours,
   maskSensitiveData,
+  normalizeOpenRouterModelId,
   OUTCOME_UNKNOWN_FR,
   type QuietHoursPolicy,
   resolveToolApprovalStatus,
@@ -253,10 +254,12 @@ export function extractBotInferenceConfig(bot: unknown): BotInferenceConfig | un
           ["coding", "writing", "reasoning", "fast", "analysis"].includes(t as any),
       )
     : [];
+  const model = mode === "premium" ? normalizeOpenRouterModelId(cfg.model) : undefined;
 
   return {
     mode,
     tags,
+    ...(model ? { model } : {}),
   };
 }
 
@@ -722,7 +725,29 @@ export function createRunExecutor(deps: ExecutorDeps) {
           })),
         );
         const currentTurnImages = await loadCurrentTurnImages(deps, turnBlocks, context);
-        const botModelKey = run.modelId ?? (bot as any).modelId ?? (bot as any).model ?? undefined;
+        const botInference = extractBotInferenceConfig(bot);
+        const isFreeMode = options?.inferenceMode === "free" || botInference?.mode === "free";
+        const effectivePremiumModelId =
+          !isFreeMode && botInference?.model ? botInference.model : undefined;
+        const effectiveCredential =
+          effectivePremiumModelId && credential?.provider !== "openrouter"
+            ? ((await deps.prisma.userModelCredential.findFirst({
+                where: {
+                  userId: run.userId,
+                  workspaceId: run.workspaceId,
+                  provider: "openrouter",
+                },
+                orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+              })) ?? credential)
+            : credential;
+        const botModelKey =
+          effectivePremiumModelId ??
+          run.modelId ??
+          (bot as any).modelId ??
+          (bot as any).model ??
+          effectiveCredential?.defaultModel ??
+          settings?.defaultModelId ??
+          undefined;
         const memoryContext = await loadAgentMemoryContext(
           deps.memory,
           bot.id,
@@ -752,7 +777,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
           deps,
           run.userId,
           run.workspaceId,
-          credential,
+          effectiveCredential,
           (values) => runSecrets.push(...values),
         );
         runSecrets.push(...resolved.redact);
@@ -1105,13 +1130,13 @@ export function createRunExecutor(deps: ExecutorDeps) {
                     .toLowerCase();
 
             if (action === "observe") {
-              const rawStatus = String(args.status ?? "verified").trim().toLowerCase();
+              const rawStatus = String(args.status ?? "verified")
+                .trim()
+                .toLowerCase();
               const obsStatus = rawStatus === "unavailable" ? "unavailable" : "verified";
               const watchKey = String(args.watchKey ?? args.path ?? bot.name ?? "routine-watch");
               const rawVal =
-                obsStatus === "unavailable"
-                  ? null
-                  : String(args.value ?? args.content ?? "");
+                obsStatus === "unavailable" ? null : String(args.value ?? args.content ?? "");
               const summary = String(args.summary ?? args.content ?? "");
               const decision = await recordBotRoutineObservation(
                 deps.memory,
@@ -1158,7 +1183,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
 
             const sanitizedContent = maskSensitiveData(rawContent);
             const targetPath = String(args.path ?? "MEMORY.md");
-            const modelKey = run.modelId ?? (bot as any).modelId ?? (bot as any).model ?? undefined;
+            const modelKey = botModelKey;
             const enforcement = enforceMemoryBudget(sanitizedContent, modelKey);
 
             await deps.memory.commit(
@@ -1341,9 +1366,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
 
             if (skillAction === "save") {
               const builtInCheck = getSovereignSkillFull(target);
-              const builtInSlugs = new Set<string>(
-                builtInCheck ? [builtInCheck.slug] : [],
-              );
+              const builtInSlugs = new Set<string>(builtInCheck ? [builtInCheck.slug] : []);
               for (const s of SOVEREIGN_SKILLS_CATALOG) {
                 if (s?.slug) builtInSlugs.add(s.slug);
               }
@@ -1670,17 +1693,25 @@ export function createRunExecutor(deps: ExecutorDeps) {
             )}\n\n${taskPrompt}`
           : taskPrompt;
 
-        const botInference = extractBotInferenceConfig(bot);
-        const isFreeMode = options?.inferenceMode === "free" || botInference?.mode === "free";
-
         let activeRuntime: AgentRuntime = deps.runtime;
+        const defaultPremiumProvider =
+          effectiveCredential?.provider ?? settings?.defaultModelProvider ?? "scripted";
+        const defaultPremiumModelId =
+          effectiveCredential?.defaultModel ?? settings?.defaultModelId ?? "scripted";
+        const useCustomOpenRouterModel = Boolean(effectivePremiumModelId);
         let runtimeModel = {
-          provider: credential?.provider ?? settings?.defaultModelProvider ?? "scripted",
-          id: credential?.defaultModel ?? settings?.defaultModelId ?? "scripted",
-          apiKey: resolved.oauth ? undefined : resolved.apiKey,
-          oauth: resolved.oauth
-            ? { credential: resolved.oauth, persist: resolved.persistOAuth }
-            : undefined,
+          provider: useCustomOpenRouterModel ? "openrouter" : defaultPremiumProvider,
+          id: useCustomOpenRouterModel ? effectivePremiumModelId! : defaultPremiumModelId,
+          apiKey:
+            resolved.oauth && !useCustomOpenRouterModel
+              ? undefined
+              : useCustomOpenRouterModel
+                ? (resolved.apiKey ?? deps.deploymentModelKey)
+                : resolved.apiKey,
+          oauth:
+            resolved.oauth && !useCustomOpenRouterModel
+              ? { credential: resolved.oauth, persist: resolved.persistOAuth }
+              : undefined,
         };
         let freeRouteDecision: ReturnType<RakazoFreePolicyEngine["resolveRoute"]> | undefined;
 
@@ -1975,8 +2006,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
               );
             }
             for (const mem of turn.memory ?? []) {
-              const modelKey =
-                run.modelId ?? (bot as any).modelId ?? (bot as any).model ?? undefined;
+              const modelKey = botModelKey;
               const sanitizedMemContent = maskSensitiveData(mem.content);
               const enforcement = enforceMemoryBudget(sanitizedMemContent, modelKey);
               await deps.memory.commit(
@@ -2073,7 +2103,9 @@ export function createRunExecutor(deps: ExecutorDeps) {
               ? (rawBotMeta.quietHours as Partial<QuietHoursPolicy>)
               : undefined;
           const suppressedByQuietHours = Boolean(
-            run.trigger === "routine" && quietHoursCfg?.enabled && isWithinQuietHours(new Date(), quietHoursCfg),
+            run.trigger === "routine" &&
+              quietHoursCfg?.enabled &&
+              isWithinQuietHours(new Date(), quietHoursCfg),
           );
           if (
             bot.notifyOnFinish &&

@@ -1,10 +1,7 @@
 import { eventIterator, oc } from "@orpc/contract";
 import * as z from "zod";
 import { ATTACHMENT_MAX_BASE64_LENGTH, ATTACHMENT_MAX_COUNT } from "./attachments.js";
-import {
-  DeepDiagnosticReportSchema,
-  ReportClientErrorInputSchema,
-} from "./diagnostics.js";
+import { DeepDiagnosticReportSchema, ReportClientErrorInputSchema } from "./diagnostics.js";
 import {
   AppBootstrapSchema,
   ArtifactSchema,
@@ -29,6 +26,7 @@ import {
   MeSchema,
   ModelCatalogEntrySchema,
   ModelCredentialSchema,
+  OpenRouterModelIdSchema,
   RoutineSchema,
   SkillPlaybookSchema,
   SkillSchema,
@@ -121,6 +119,21 @@ export const appContract = {
     setDefault: oc
       .input(z.object({ provider: z.string(), modelId: z.string() }))
       .output(z.object({ ok: z.literal(true) })),
+    inspectOpenRouter: oc.input(z.object({ slug: OpenRouterModelIdSchema })).output(
+      z.object({
+        exists: z.boolean(),
+        slug: z.string(),
+        name: z.string().optional(),
+        contextLength: z.number().int().nonnegative().optional(),
+        maxCompletionTokens: z.number().int().nonnegative().optional(),
+        promptPricePerMillion: z.number().nonnegative().optional(),
+        completionPricePerMillion: z.number().nonnegative().optional(),
+        supportsPromptCaching: z.boolean().optional(),
+        isFree: z.boolean().optional(),
+        checkedAt: z.string(),
+        error: z.string().optional(),
+      }),
+    ),
   },
   bots: {
     list: oc.output(z.array(BotSchema)),

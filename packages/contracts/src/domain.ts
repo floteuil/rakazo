@@ -19,9 +19,66 @@ export const InferenceUsageTagSchema = z.enum([
 ]);
 export type InferenceUsageTag = z.infer<typeof InferenceUsageTagSchema>;
 
+export const OPENROUTER_DEFAULT_MODEL_ID = "openai/gpt-oss-120b";
+export const OPENROUTER_DEEPSEEK_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
+
+export const OPENROUTER_PRESET_MODELS = [
+  {
+    id: OPENROUTER_DEFAULT_MODEL_ID,
+    label: "ChatGPT OSS 120B",
+    shortLabel: "OSS 120B",
+    description: "Modèle historique polyvalent & souverain (128k ctx)",
+    badge: "Défaut",
+  },
+  {
+    id: OPENROUTER_DEEPSEEK_MODEL_ID,
+    label: "DeepSeek V4.1 Flash",
+    shortLabel: "DeepSeek V4.1",
+    description: "Raisonnement rapide 1M ctx & prompt caching économique",
+    badge: "Recommandé",
+  },
+] as const;
+
+/**
+ * Valid OpenRouter model slug format: `provider/model-name` or `provider/model-name:variant`.
+ * Rejects control characters, whitespace, path traversal (`..`), query strings (`?`), or URLs.
+ */
+export const OPENROUTER_MODEL_SLUG_REGEX =
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+
+export const OpenRouterModelIdSchema = z
+  .string()
+  .trim()
+  .min(3, "Slug OpenRouter trop court (ex: openai/gpt-oss-120b)")
+  .max(192, "Slug OpenRouter trop long (192 caractères max)")
+  .refine((val) => !val.includes(".."), "Slug OpenRouter invalide ('..' interdit)")
+  .regex(
+    OPENROUTER_MODEL_SLUG_REGEX,
+    "Format slug OpenRouter invalide : utilisez fournisseur/modele (ex: deepseek/deepseek-v4.1-flash-1017)",
+  );
+
+export function normalizeOpenRouterModelId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = OpenRouterModelIdSchema.safeParse(trimmed);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function resolveBotOpenRouterModelId(
+  inference?: Pick<BotInferenceConfig, "mode" | "model"> | null,
+  fallbackModelId: string = OPENROUTER_DEFAULT_MODEL_ID,
+): string {
+  if (inference?.mode === "free") {
+    return fallbackModelId;
+  }
+  return normalizeOpenRouterModelId(inference?.model) ?? fallbackModelId;
+}
+
 export const BotInferenceConfigSchema = z.object({
   mode: InferenceModeSchema.default("premium"),
   tags: z.array(InferenceUsageTagSchema).max(3, "Maximum 3 usage tags allowed").default([]),
+  model: OpenRouterModelIdSchema.optional(),
 });
 export type BotInferenceConfig = z.infer<typeof BotInferenceConfigSchema>;
 

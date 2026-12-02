@@ -40,6 +40,22 @@ export const SOVEREIGN_MEMORY_PROFILES: Record<string, MemoryBudgetProfile> = {
     warningPercent: 80,
     description: "Profil calibré pour le modèle souverain open-weights 120B",
   },
+  deepseek: {
+    id: "deepseek",
+    label: "DeepSeek (OpenRouter)",
+    maxLines: 220,
+    maxBytes: 28 * 1024, // 28 Ko — haute capacité & prompt caching natif
+    warningPercent: 80,
+    description: "Profil optimisé pour la famille DeepSeek (long contexte & cache lecture)",
+  },
+  claude: {
+    id: "claude",
+    label: "Claude (Anthropic / OpenRouter)",
+    maxLines: 220,
+    maxBytes: 28 * 1024,
+    warningPercent: 80,
+    description: "Profil optimisé pour la famille Anthropic Claude",
+  },
   chatgpt: {
     id: "chatgpt",
     label: "ChatGPT / GPT-4o",
@@ -83,6 +99,12 @@ export function resolveMemoryBudget(modelNameOrId?: string | null): MemoryBudget
   }
   if (m.includes("120b") || m.includes("gpt-oss")) {
     return SOVEREIGN_MEMORY_PROFILES["gpt-oss-120b"]!;
+  }
+  if (m.includes("deepseek")) {
+    return SOVEREIGN_MEMORY_PROFILES.deepseek!;
+  }
+  if (m.includes("claude") || m.includes("anthropic")) {
+    return SOVEREIGN_MEMORY_PROFILES.claude!;
   }
   if (m.includes("mistral") || m.includes("codestral") || m.includes("mixtral")) {
     return SOVEREIGN_MEMORY_PROFILES.mistral!;

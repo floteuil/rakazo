@@ -14,8 +14,8 @@ Rakazo is in beta. Learn more at [rakazo.com](https://rakazo.com).
 ## Features
 
 - **Dual-Track Inference Gateway**:
-  - **Premium Track**: `gpt-oss-120b` via OpenRouter with 4-block KV prefix caching optimization.
-  - **Free Track (OmniRoute Gateway v3.8.51)**: Strict-free inference with dynamic model selection by usage tags (`coding`, `writing`, `reasoning`, `fast`, `analysis`), early-flush SSE `keepalive` frame filtering, automatic resolved-provider inference (`gemini`, `mistralai`, `deepseek`, `qwen`, `meta-llama`, `nvidia`), 30s cached `/v1/models` live telemetry probe, fail-closed safety, and zero-cost guarantee (`$0.0000`).
+  - **OpenRouter Track (Dynamic Per-Bot Selector)**: Selectable per agent (both on creation and retroactively on existing bots) across **ChatGPT OSS 120B** (`openai/gpt-oss-120b` default), **DeepSeek V4.1 Flash** (`deepseek/deepseek-v4.1-flash-1017`), or any arbitrary **Custom OpenRouter Model Slug** (with live `/api/v1/models` validation, dynamic runtime model descriptor synthesis, and full token-optimization parity: 4-block KV Prefix Caching, 5-minute Cold-Cache tool pruning, asymmetric >50-message history compaction, `compactToolResult`, model-calibrated `MEMORY.md` LRU budgets, and 2-tier progressive skill loading).
+  - **Free Track (OmniRoute Gateway v3.8.51)**: Strictly isolated `$0.0000` free inference with dynamic model selection by usage tags (`coding`, `writing`, `reasoning`, `fast`, `analysis`), early-flush SSE `keepalive` frame filtering, automatic resolved-provider inference (`gemini`, `mistralai`, `deepseek`, `qwen`, `meta-llama`, `nvidia`), 30s cached `/v1/models` live telemetry probe, and fail-closed zero-cost safety.
 - **Prompt Compiler (« Rendre professionnelles »)**: Two-level prompt optimization (deterministic Level 1 + OmniRoute-first LLM Level 2) with instant rollback and strict MCP immutability.
 - **Unified Native Skill Library (3,538 Skills · 11 Categories) & OmniRoute AI Skill Advisor**:
   - **Zero-RAM Sharded Skill Store**: 3,538 curated procedural skills compressed into category-sharded `.json.gz` archives (`~407 KB` index + 3-shard LRU decompression) with zero frontend bundle bloat and Progressive Disclosure (`< 4 KB` direct KV-cached injection vs. `>= 4 KB` on-demand `read_skill`).
@@ -138,6 +138,7 @@ COMPUTER_E2E_MODEL=<vision-capable-openrouter-model-id> pnpm test:computer
 - [Testing & Anti-Runaway Certification Suite](./docs/TESTING_AND_ANTI_RUNAWAY_CERTIFICATION.md)
 - [n8n-io/nod Architectural & Security Innovations](./docs/NOD_ARCHITECTURE_INNOVATIONS.md)
 - [Architecture Master Blueprint](./RAKAZO_MASTER_BLUEPRINT_CURRENT.md)
+- [OpenRouter Dynamic Per-Bot Model Selector Guide](./docs/OPENROUTER_DYNAMIC_MODELS.md)
 - [OmniRoute Coolify & Docker Deployment Runbook](./docs/OMNIROUTE_DEPLOYMENT.md)
 - [Autonomous Agent Operating Constitution (AGENTS.md)](./AGENTS.md)
 - [Environment Setup & Variables Taxonomy (54+ Variables)](./docs/ENVIRONMENT_SETUP.md)

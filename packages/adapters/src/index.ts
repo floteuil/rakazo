@@ -39,6 +39,7 @@ export * from "./mcp-emulator.js";
 export * from "./memory-context.js";
 export * from "./omniroute-adapter.js";
 export * from "./omniroute-transport.js";
+export * from "./openrouter-models.js";
 export * from "./openai-voice.js";
 export * from "./pi-ai-transport.js";
 export * from "./pi-models.js";

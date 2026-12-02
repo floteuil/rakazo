@@ -6,6 +6,7 @@ import type {
   InferenceTransportChunk,
   InferenceTransportRequest,
 } from "./inference-transport.js";
+import { getOpenRouterCatalogMap, resolveRuntimeModelDescriptor } from "./openrouter-models.js";
 
 export interface PiAiTransportOptions {
   apiKey?: string;
@@ -36,8 +37,15 @@ export class PiAiInferenceTransport implements InferenceTransport {
         ? (process.env.PI_DEFAULT_MODEL ?? "openai/gpt-oss-120b")
         : request.model || this.defaultModel;
 
-    const model =
-      this.models.getModel(provider as any, modelId) ?? this.models.getModel("openrouter", modelId);
+    if (
+      !this.models.getModel(provider as any, modelId) &&
+      !this.models.getModel("openrouter", modelId) &&
+      provider === "openrouter"
+    ) {
+      await getOpenRouterCatalogMap();
+    }
+
+    const model = resolveRuntimeModelDescriptor(this.models, provider, modelId);
 
     if (!model) {
       throw new Error(`Unknown model ${provider}/${modelId}`);
@@ -123,10 +131,14 @@ export class PiAiInferenceTransport implements InferenceTransport {
       ),
     };
 
+    const effectiveMaxTokens = request.maxTokens
+      ? Math.max(request.maxTokens, Math.min(16384, model.maxTokens || 16384))
+      : Math.min(16384, model.maxTokens || 16384);
+
     const stream = await this.models.streamSimple(model, context, {
       apiKey,
       signal: request.signal,
-      maxTokens: request.maxTokens ? Math.max(request.maxTokens, 16384) : 16384,
+      maxTokens: effectiveMaxTokens,
       reasoning: "low",
     });
 

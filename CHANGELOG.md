@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Dynamic Per-Bot OpenRouter Model Selector (Retroactive & Token-Optimized)**: Agents switched to the OpenRouter track now support per-bot model selection across **ChatGPT OSS 120B** (`openai/gpt-oss-120b`), **DeepSeek V4.1 Flash** (`deepseek/deepseek-v4.1-flash-1017`), or any validated custom OpenRouter slug (`provider/model`), with live `models.inspectOpenRouter` verification, dynamic `@earendil-works/pi-ai` descriptor synthesis for newly released OpenRouter models, strict isolation from OmniRoute's `$0.00` free track, and full token-optimization parity (KV Prefix Caching, Cold-Cache Pruning, Asymmetric >50-message compaction, tool output compaction, and calibrated memory budgets).
 - Voice mode: speak replies, hold-to-talk dictation, and half-duplex calls. Speech sits behind a `VoiceProvider` interface (ElevenLabs, OpenAI, Cartesia) so the product is not tied to one vendor. Keys stay on the server.
 - Electron first-run: Docker (default) or this Mac. This Mac runs the bot shell as you, with working directories under your home folder. macOS does not show its own permission dialog; the consent is Rakazo's. The choice is owner-only and is refused when `SANDBOX_PROVIDER` is not `docker` (so E2B and test fakes cannot enable it).
 - GitHub Copilot and SuperGrok / X Premium sign-in via Pi device-code OAuth (`openai-codex`, `github-copilot`, `xai`). Claude Pro is still omitted because Pi's Claude login uses a localhost callback that does not work from the web app.

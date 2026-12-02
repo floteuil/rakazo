@@ -5,6 +5,7 @@ import {
   type BotInferenceConfig,
   type InferenceUsageTag,
   type MessageBlock,
+  normalizeOpenRouterModelId,
 } from "@rakazo/contracts";
 import type { PrismaClient } from "./client.js";
 import { type ComputerMode, ensureComputerRecord, parseComputerMode } from "./computers.js";
@@ -53,8 +54,10 @@ function mapBot(
   let inference: BotInferenceConfig | undefined;
   if (rawInference && typeof rawInference === "object") {
     const inf = rawInference as Record<string, unknown>;
+    const mode = inf.mode === "free" ? "free" : "premium";
+    const model = mode === "premium" ? normalizeOpenRouterModelId(inf.model) : undefined;
     inference = {
-      mode: inf.mode === "free" ? "free" : "premium",
+      mode,
       tags: Array.isArray(inf.tags)
         ? inf.tags
             .filter(
@@ -64,6 +67,7 @@ function mapBot(
             )
             .slice(0, 3)
         : [],
+      ...(model ? { model } : {}),
     };
   }
 
@@ -172,7 +176,18 @@ export function createRepos(prisma: PrismaClient) {
         color = BOT_COLORS[count % BOT_COLORS.length] ?? BOT_COLORS[0];
       }
 
-      let resolvedInference: BotInferenceConfig | undefined = input.inference;
+      let resolvedInference: BotInferenceConfig | undefined =
+        input.inference?.mode === "free"
+          ? { mode: "free", tags: input.inference.tags ?? [] }
+          : input.inference?.model
+            ? {
+                mode: input.inference.mode ?? "premium",
+                tags: input.inference.tags ?? [],
+                ...(normalizeOpenRouterModelId(input.inference.model)
+                  ? { model: normalizeOpenRouterModelId(input.inference.model) }
+                  : {}),
+              }
+            : input.inference;
 
       if (input.parentBotId) {
         const parent = await prisma.bot.findFirst({
@@ -334,7 +349,15 @@ export function createRepos(prisma: PrismaClient) {
           ...(input.metadata ?? {}),
         };
         if (input.inference !== undefined) {
-          nextMetadata.inference = input.inference;
+          const cleanModel =
+            input.inference.mode === "free"
+              ? undefined
+              : normalizeOpenRouterModelId(input.inference.model);
+          nextMetadata.inference = {
+            mode: input.inference.mode,
+            tags: input.inference.tags ?? [],
+            ...(cleanModel ? { model: cleanModel } : {}),
+          };
         }
         data.metadata = nextMetadata as any;
       }

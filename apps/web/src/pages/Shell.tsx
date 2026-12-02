@@ -27,6 +27,10 @@ import {
   buildInterAgentRelayBriefFr,
   getBlueprintSkillIds,
   MAX_ACTIVE_SKILLS_PER_BOT,
+  OPENROUTER_DEEPSEEK_MODEL_ID,
+  OPENROUTER_DEFAULT_MODEL_ID,
+  OPENROUTER_PRESET_MODELS,
+  OpenRouterModelIdSchema,
   sanitizeSkillPlaybookContent,
   SOVEREIGN_AGENT_BLUEPRINTS,
   SOVEREIGN_ROUTINE_TEMPLATES,
@@ -46,8 +50,10 @@ import {
 } from "@rakazo/core";
 import { BotAvatar, Button } from "@rakazo/ui-web";
 import {
+  AlertCircle,
   ArrowUp,
   CalendarClock,
+  Check,
   ChevronLeft,
   Cpu,
   Gauge,
@@ -3527,7 +3533,9 @@ function AskCard({
           {formatAnswerText(block.answer)}
         </div>
       ) : !canAnswer ? (
-        <div className="mt-3.5 text-[13.5px] font-medium text-[#85858A]">Demande expirée ou inactive</div>
+        <div className="mt-3.5 text-[13.5px] font-medium text-[#85858A]">
+          Demande expirée ou inactive
+        </div>
       ) : editing ? (
         <form
           className="mt-3.5 flex flex-col gap-2"
@@ -3701,19 +3709,88 @@ const USAGE_TAG_OPTIONS: {
 export function IntelligenceSelector({
   inferenceMode,
   usageTags,
+  openRouterModel,
   onChangeMode,
   onToggleTag,
+  onChangeOpenRouterModel,
   disabled = false,
   viewportWidth,
 }: {
   inferenceMode: InferenceMode;
   usageTags: InferenceUsageTag[];
+  openRouterModel?: string;
   onChangeMode: (mode: InferenceMode) => void;
   onToggleTag: (tag: InferenceUsageTag) => void;
+  onChangeOpenRouterModel?: (model: string | undefined) => void;
   disabled?: boolean;
   viewportWidth?: number;
 }) {
   const isMobile = typeof viewportWidth === "number" ? viewportWidth < 768 : false;
+  const effectiveModel = openRouterModel?.trim() || OPENROUTER_DEFAULT_MODEL_ID;
+  const isPresetModel = OPENROUTER_PRESET_MODELS.some((p) => p.id === effectiveModel);
+  const [customSelected, setCustomSelected] = useState<boolean>(
+    () => Boolean(openRouterModel?.trim()) && !isPresetModel,
+  );
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectResult, setInspectResult] = useState<{
+    exists: boolean;
+    slug: string;
+    name?: string;
+    contextLength?: number;
+    promptPricePerMillion?: number;
+    supportsPromptCaching?: boolean;
+    isFree?: boolean;
+    error?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (openRouterModel?.trim()) {
+      const matchesPreset = OPENROUTER_PRESET_MODELS.some((p) => p.id === openRouterModel.trim());
+      if (!matchesPreset) {
+        setCustomSelected(true);
+      }
+    }
+  }, [openRouterModel]);
+
+  const activePresetLabel =
+    effectiveModel === OPENROUTER_DEFAULT_MODEL_ID
+      ? "OSS 120B"
+      : effectiveModel === OPENROUTER_DEEPSEEK_MODEL_ID
+        ? "DeepSeek V4.1"
+        : customSelected
+          ? "Slug libre"
+          : "OSS 120B";
+
+  const trimmedCustomSlug = (openRouterModel ?? "").trim();
+  const customSlugValidation = trimmedCustomSlug
+    ? OpenRouterModelIdSchema.safeParse(trimmedCustomSlug)
+    : null;
+
+  const handleInspectCustomSlug = async () => {
+    if (!trimmedCustomSlug || inspecting) return;
+    const syntax = OpenRouterModelIdSchema.safeParse(trimmedCustomSlug);
+    if (!syntax.success) {
+      setInspectResult({
+        exists: false,
+        slug: trimmedCustomSlug,
+        error: syntax.error.issues[0]?.message ?? "Format slug OpenRouter invalide.",
+      });
+      return;
+    }
+    setInspecting(true);
+    try {
+      const res = await rpc.models.inspectOpenRouter({ slug: syntax.data });
+      setInspectResult(res);
+    } catch (err) {
+      setInspectResult({
+        exists: false,
+        slug: syntax.data,
+        error: err instanceof Error ? err.message : "Vérification OpenRouter indisponible.",
+      });
+    } finally {
+      setInspecting(false);
+    }
+  };
 
   return (
     <div
@@ -3723,23 +3800,31 @@ export function IntelligenceSelector({
       }`}
     >
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
-            Moteur d'Intelligence
-            {inferenceMode === "free" && (
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-zinc-100 flex flex-wrap items-center gap-2">
+            <span>Moteur d'Intelligence</span>
+            {inferenceMode === "free" ? (
               <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-400 border border-emerald-500/20">
                 100% Gratuit &amp; Zéro-Coût
+              </span>
+            ) : (
+              <span
+                data-testid="openrouter-active-model-badge"
+                className="rounded-full bg-purple-500/15 px-2 py-0.5 font-mono text-[11px] font-medium text-purple-300 border border-purple-500/30 truncate max-w-[230px]"
+                title={effectiveModel}
+              >
+                OpenRouter · {activePresetLabel}
               </span>
             )}
           </h3>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Choisissez entre l'intelligence souveraine gratuite ou le modèle haute puissance.
+            Choisissez entre OmniRoute 100% gratuit ou votre clé OpenRouter avec modèle au choix.
           </p>
         </div>
       </div>
 
-      {/* Segmented Control (Premium vs Gratuit) */}
+      {/* Segmented Control (OpenRouter Premium vs Gratuit OmniRoute) */}
       <div
         role="tablist"
         aria-label="Sélection du mode d'inférence"
@@ -3752,14 +3837,14 @@ export function IntelligenceSelector({
           data-testid="mode-premium-btn"
           disabled={disabled}
           onClick={() => onChangeMode("premium")}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-all cursor-pointer ${
             inferenceMode === "premium"
               ? "bg-zinc-800 text-white shadow-sm border border-zinc-700 font-semibold"
               : "text-zinc-400 hover:text-zinc-200"
           }`}
         >
-          <span className="h-2 w-2 rounded-full bg-purple-500" />
-          <span>Premium (GPT-OSS-120B)</span>
+          <span className="h-2 w-2 shrink-0 rounded-full bg-purple-500" />
+          <span className="truncate">OpenRouter ({activePresetLabel})</span>
         </button>
 
         <button
@@ -3769,16 +3854,232 @@ export function IntelligenceSelector({
           data-testid="mode-free-btn"
           disabled={disabled}
           onClick={() => onChangeMode("free")}
-          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-all cursor-pointer ${
+          className={`flex min-h-[44px] items-center justify-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-all cursor-pointer ${
             inferenceMode === "free"
               ? "bg-emerald-500/15 text-emerald-300 shadow-sm border border-emerald-500/30 font-semibold"
               : "text-zinc-400 hover:text-zinc-200"
           }`}
         >
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          <span>Gratuit (OmniRoute Free)</span>
+          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+          <span className="truncate">Gratuit (OmniRoute)</span>
         </button>
       </div>
+
+      {/* OpenRouter Per-Bot Model Selector (Premium Mode) */}
+      {inferenceMode === "premium" && (
+        <div
+          data-testid="openrouter-model-selector"
+          className="flex flex-col gap-2.5 pt-2 border-t border-zinc-800/80"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+            <span>Modèle OpenRouter pour ce chatbot</span>
+            <span className="font-mono text-[10.5px] text-purple-300/90 truncate max-w-full">
+              {effectiveModel}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2">
+            {OPENROUTER_PRESET_MODELS.map((preset) => {
+              const isSelected = !customSelected && effectiveModel === preset.id;
+              const testId =
+                preset.id === OPENROUTER_DEFAULT_MODEL_ID
+                  ? "openrouter-preset-oss"
+                  : "openrouter-preset-deepseek";
+
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={testId}
+                  aria-pressed={isSelected}
+                  disabled={disabled}
+                  onClick={() => {
+                    setCustomSelected(false);
+                    setInspectResult(null);
+                    onChangeOpenRouterModel?.(preset.id);
+                  }}
+                  className={`flex min-h-[52px] w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left text-xs transition-all border ${
+                    isSelected
+                      ? "border-purple-500/50 bg-purple-500/12 text-white shadow-xs cursor-pointer"
+                      : "border-zinc-800 bg-zinc-900/60 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800/50 cursor-pointer"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[13px]">{preset.label}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          isSelected
+                            ? "bg-purple-500/25 text-purple-200"
+                            : "bg-zinc-800 text-zinc-400"
+                        }`}
+                      >
+                        {preset.badge}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-zinc-400">{preset.description}</div>
+                    <div className="mt-0.5 font-mono text-[10.5px] text-zinc-500 truncate">
+                      {preset.id}
+                    </div>
+                  </div>
+                  <div
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                      isSelected
+                        ? "border-purple-400 bg-purple-500 text-white"
+                        : "border-zinc-700 bg-zinc-950"
+                    }`}
+                  >
+                    {isSelected ? <Check size={12} strokeWidth={3} /> : null}
+                  </div>
+                </button>
+              );
+            })}
+
+            {/* Option 3: Custom Dynamic OpenRouter Slug */}
+            <div
+              className={`rounded-lg border transition-all ${
+                customSelected
+                  ? "border-purple-500/50 bg-purple-500/10"
+                  : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700"
+              }`}
+            >
+              <button
+                type="button"
+                data-testid="openrouter-preset-custom"
+                aria-pressed={customSelected}
+                disabled={disabled}
+                onClick={() => {
+                  setCustomSelected(true);
+                  setInspectResult(null);
+                  if (isPresetModel) {
+                    onChangeOpenRouterModel?.("");
+                  }
+                }}
+                className="flex min-h-[50px] w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-xs cursor-pointer"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-[13px] text-white">
+                      Autre modèle OpenRouter (Slug personnalisé)
+                    </span>
+                    <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+                      Libre
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-400">
+                    Collez n'importe quel slug OpenRouter (ex : anthropic/claude-sonnet-4,
+                    google/gemini-2.5-pro…)
+                  </div>
+                </div>
+                <div
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                    customSelected
+                      ? "border-purple-400 bg-purple-500 text-white"
+                      : "border-zinc-700 bg-zinc-950"
+                  }`}
+                >
+                  {customSelected ? <Check size={12} strokeWidth={3} /> : null}
+                </div>
+              </button>
+
+              {customSelected && (
+                <div className="border-t border-zinc-800/80 px-3 pb-3 pt-2.5 flex flex-col gap-2">
+                  <label
+                    htmlFor="openrouter-custom-slug-input"
+                    className="text-[11px] font-medium text-zinc-300"
+                  >
+                    Identifiant (slug) OpenRouter du modèle
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <input
+                      id="openrouter-custom-slug-input"
+                      data-testid="openrouter-custom-slug-input"
+                      type="text"
+                      disabled={disabled}
+                      value={openRouterModel ?? ""}
+                      onChange={(e) => {
+                        setInspectResult(null);
+                        onChangeOpenRouterModel?.(e.target.value);
+                      }}
+                      placeholder="ex: anthropic/claude-sonnet-4 ou deepseek/deepseek-v4.1-flash-1017"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      className="min-h-[44px] w-full flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-[16px] sm:text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-purple-400"
+                    />
+                    <button
+                      type="button"
+                      data-testid="openrouter-inspect-btn"
+                      disabled={disabled || inspecting || !trimmedCustomSlug}
+                      onClick={() => void handleInspectCustomSlug()}
+                      className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-purple-500/40 bg-purple-500/15 px-3.5 py-2 text-xs font-medium text-purple-200 hover:bg-purple-500/25 disabled:opacity-45 cursor-pointer"
+                    >
+                      <Search size={13} />
+                      <span>{inspecting ? "Vérif…" : "Vérifier"}</span>
+                    </button>
+                  </div>
+
+                  {trimmedCustomSlug && customSlugValidation && !customSlugValidation.success ? (
+                    <p
+                      data-testid="openrouter-slug-format-error"
+                      className="flex items-center gap-1.5 text-[11px] text-amber-400"
+                    >
+                      <AlertCircle size={12} className="shrink-0" />
+                      <span>{customSlugValidation.error.issues[0]?.message}</span>
+                    </p>
+                  ) : null}
+
+                  {inspectResult ? (
+                    <div
+                      data-testid="openrouter-inspect-result"
+                      className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                        inspectResult.exists
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+                          : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                      }`}
+                    >
+                      {inspectResult.exists ? (
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-semibold">
+                            ✓ Modèle actif sur OpenRouter :{" "}
+                            {inspectResult.name ?? inspectResult.slug}
+                          </span>
+                          <span className="text-[10.5px] text-emerald-300/90">
+                            {inspectResult.contextLength
+                              ? `${inspectResult.contextLength.toLocaleString("fr-FR")} tokens ctx`
+                              : "Contexte adaptatif"}{" "}
+                            ·{" "}
+                            {inspectResult.supportsPromptCaching
+                              ? "Prompt Caching pris en charge"
+                              : "KV Prefix Cache Rakazo actif"}
+                            {typeof inspectResult.promptPricePerMillion === "number"
+                              ? ` · ~$${inspectResult.promptPricePerMillion}/1M entrée`
+                              : ""}
+                          </span>
+                        </div>
+                      ) : (
+                        <span>{inspectResult.error}</span>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div
+            data-testid="openrouter-optimizations-bar"
+            className="rounded-lg border border-purple-500/20 bg-purple-500/5 px-3 py-2 text-[11px] text-zinc-300 flex items-start gap-2"
+          >
+            <ShieldCheck size={14} className="mt-0.5 shrink-0 text-purple-400" />
+            <span>
+              <strong>Optimisations tokens actives sur ce modèle :</strong> KV Prefix Caching,
+              compactage outils &amp; historique asymétrique, mémoire adaptative et suivi
+              télémétrique par run.
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Stable Intent Presentation */}
       {inferenceMode === "free" && (
@@ -3886,6 +4187,10 @@ function CreateBotForm({
   const [mcpConfig, setMcpConfig] = useState<BotMcpConfig>(() => getRecommendedMcpConfig());
   const [inferenceMode, setInferenceMode] = useState<InferenceMode>("premium");
   const [usageTags, setUsageTags] = useState<InferenceUsageTag[]>([]);
+  const [openRouterModel, setOpenRouterModel] = useState<string | undefined>(
+    OPENROUTER_DEFAULT_MODEL_ID,
+  );
+  const [createError, setCreateError] = useState<string | null>(null);
   const [selectedBlueprintId, setSelectedBlueprintId] = useState<string | null>(null);
 
   const applyBlueprint = (bp: SovereignAgentBlueprint) => {
@@ -3899,6 +4204,8 @@ function CreateBotForm({
     setMcpConfig(buildBlueprintMcpConfig(bp.connectorIds));
     setInferenceMode(bp.inferenceMode);
     setUsageTags(bp.usageTags);
+    setOpenRouterModel(bp.inferenceMode === "premium" ? OPENROUTER_DEFAULT_MODEL_ID : undefined);
+    setCreateError(null);
   };
 
   const resetBlueprint = () => {
@@ -3912,6 +4219,8 @@ function CreateBotForm({
     setMcpConfig(getRecommendedMcpConfig());
     setInferenceMode("premium");
     setUsageTags([]);
+    setOpenRouterModel(OPENROUTER_DEFAULT_MODEL_ID);
+    setCreateError(null);
   };
 
   useEffect(() => {
@@ -4093,15 +4402,36 @@ function CreateBotForm({
       <IntelligenceSelector
         inferenceMode={inferenceMode}
         usageTags={usageTags}
+        openRouterModel={openRouterModel}
         onChangeMode={setInferenceMode}
         onToggleTag={handleToggleTag}
+        onChangeOpenRouterModel={(next) => {
+          setCreateError(null);
+          setOpenRouterModel(next);
+        }}
       />
 
       <ComputerModePicker value={computerMode} onChange={setComputerMode} />
+      {createError ? <p className="mt-2 text-[13px] text-[#E65707]">{createError}</p> : null}
       <button
         type="button"
         disabled={!name.trim()}
-        onClick={() =>
+        onClick={() => {
+          const cleanSlug = openRouterModel?.trim();
+          if (inferenceMode === "premium") {
+            if (!cleanSlug) {
+              setCreateError(
+                "Veuillez sélectionner un modèle OpenRouter ou saisir un slug valide.",
+              );
+              return;
+            }
+            const parsedSlug = OpenRouterModelIdSchema.safeParse(cleanSlug);
+            if (!parsedSlug.success) {
+              setCreateError(parsedSlug.error.issues[0]?.message ?? "Slug OpenRouter invalide.");
+              return;
+            }
+          }
+          setCreateError(null);
           onCreate({
             name,
             title,
@@ -4113,9 +4443,10 @@ function CreateBotForm({
             inference: {
               mode: inferenceMode,
               tags: usageTags,
+              ...(inferenceMode === "premium" && cleanSlug ? { model: cleanSlug } : {}),
             },
-          })
-        }
+          });
+        }}
         className="mt-5 rounded-[11px] bg-[#F1F1EF] px-4 py-2 text-[#17171A] disabled:opacity-40 min-h-[44px] font-medium"
       >
         Créer l'agent
@@ -4181,6 +4512,9 @@ function BotSettings({
     bot.inference?.mode ?? "premium",
   );
   const [usageTags, setUsageTags] = useState<InferenceUsageTag[]>(bot.inference?.tags ?? []);
+  const [openRouterModel, setOpenRouterModel] = useState<string | undefined>(
+    bot.inference?.model ?? OPENROUTER_DEFAULT_MODEL_ID,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -4289,8 +4623,13 @@ function BotSettings({
       <IntelligenceSelector
         inferenceMode={inferenceMode}
         usageTags={usageTags}
+        openRouterModel={openRouterModel}
         onChangeMode={setInferenceMode}
         onToggleTag={handleToggleTag}
+        onChangeOpenRouterModel={(next) => {
+          setError(null);
+          setOpenRouterModel(next);
+        }}
         disabled={saving}
       />
 
@@ -4305,6 +4644,18 @@ function BotSettings({
           type="button"
           disabled={saving}
           onClick={() => {
+            const cleanSlug = openRouterModel?.trim();
+            if (inferenceMode === "premium") {
+              if (!cleanSlug) {
+                setError("Veuillez sélectionner un modèle OpenRouter ou saisir un slug valide.");
+                return;
+              }
+              const parsedSlug = OpenRouterModelIdSchema.safeParse(cleanSlug);
+              if (!parsedSlug.success) {
+                setError(parsedSlug.error.issues[0]?.message ?? "Slug OpenRouter invalide.");
+                return;
+              }
+            }
             setSaving(true);
             setError(null);
             setSavedSuccess(false);
@@ -4324,6 +4675,7 @@ function BotSettings({
               inference: {
                 mode: inferenceMode,
                 tags: usageTags,
+                ...(inferenceMode === "premium" && cleanSlug ? { model: cleanSlug } : {}),
               },
             })
               .then(async () => {
