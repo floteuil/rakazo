@@ -9,7 +9,9 @@ import type {
   InferenceMode,
   InferenceUsageTag,
   Me,
+  MemoryDecisionEntry,
   MessageBlock,
+  PermissionRule,
   ProductEvent,
   Routine,
   SearchHit,
@@ -27,6 +29,7 @@ import {
   ATTACHMENT_MAX_COUNT,
   buildBlueprintMcpConfig,
   buildInterAgentRelayBriefFr,
+  extractBotPermissionRules,
   getBlueprintSkillIds,
   MAX_ACTIVE_SKILLS_PER_BOT,
   OPENROUTER_DEEPSEEK_MODEL_ID,
@@ -91,6 +94,7 @@ import {
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArtifactFileCard,
+  BotGovernancePanels,
   type ChoiceBlock,
   ChoiceChipsCard,
   FileDiffCard,
@@ -4637,6 +4641,23 @@ function BotSettings({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [permissionRules, setPermissionRules] = useState<PermissionRule[]>(() =>
+    extractBotPermissionRules((bot.metadata as Record<string, unknown> | undefined) ?? undefined),
+  );
+  const [memoryDecisions, setMemoryDecisions] = useState<MemoryDecisionEntry[]>([]);
+  const [decisionsLoading, setDecisionsLoading] = useState(false);
+
+  const refreshMemoryDecisions = useCallback(async () => {
+    setDecisionsLoading(true);
+    try {
+      const res = await rpc.bots.memoryDecisions({ botId: bot.id, limit: 30 });
+      setMemoryDecisions(res.entries);
+    } catch {
+      // Ignore transient load error
+    } finally {
+      setDecisionsLoading(false);
+    }
+  }, [bot.id]);
 
   useEffect(() => {
     void rpc.voice
@@ -4652,7 +4673,9 @@ function BotSettings({
       setBotSkills(activeSkills);
       setSelectedSkillIds(activeSkills.map((s) => s.id));
     });
-  }, [bot.id]);
+
+    void refreshMemoryDecisions();
+  }, [bot.id, refreshMemoryDecisions]);
 
   const handleToggleTag = (tag: InferenceUsageTag) => {
     setUsageTags((prev) => {
@@ -4752,6 +4775,27 @@ function BotSettings({
         disabled={saving}
       />
 
+      <BotGovernancePanels
+        rules={permissionRules}
+        decisions={memoryDecisions}
+        decisionsLoading={decisionsLoading}
+        onAddRule={async (ruleInput) => {
+          const res = await rpc.bots.addPermissionRule({
+            botId: bot.id,
+            ...ruleInput,
+          });
+          setPermissionRules(res.rules);
+        }}
+        onRemoveRule={async (ruleId) => {
+          const res = await rpc.bots.removePermissionRule({
+            botId: bot.id,
+            ruleId,
+          });
+          setPermissionRules(res.rules);
+        }}
+        onRefreshDecisions={refreshMemoryDecisions}
+      />
+
       {error ? <p className="mt-2 text-[13px] text-[#E65707]">{error}</p> : null}
       {savedSuccess ? (
         <p className="mt-2 text-[13px] font-medium text-emerald-400">
@@ -4790,6 +4834,7 @@ function BotSettings({
               metadata: {
                 ...(bot.metadata || {}),
                 mcp: mcpConfig,
+                permissionRules,
               },
               inference: {
                 mode: inferenceMode,

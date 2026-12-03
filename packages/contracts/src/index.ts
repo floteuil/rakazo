@@ -14,6 +14,8 @@ export * from "./learned-skills.js";
 export * from "./mcp-catalog.js";
 export * from "./memory-asymmetry.js";
 export * from "./memory-budget.js";
+export * from "./memory-decisions.js";
+export * from "./permission-rules.js";
 export * from "./pi-runtime-optimizations.js";
 export * from "./prompt-compiler.js";
 export * from "./routine-checklist.js";

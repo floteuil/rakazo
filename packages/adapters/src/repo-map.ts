@@ -1,3 +1,5 @@
+import { isPathIgnoredByPatterns, parseRakazoIgnore } from "./workspace-index.js";
+
 export interface SandboxDirEntry {
   path: string;
   name?: string;
@@ -112,6 +114,9 @@ export async function buildWorkspaceRepoMap(options: BuildRepoMapOptions): Promi
   const maxChars = maxTokens * 4;
   const focusSet = new Set((options.focusPaths ?? []).map((p) => p.replace(/^\.\//, "")));
 
+  const rawIgnore = await options.readFile(".rakazoignore").catch(() => null);
+  const ignorePatterns = parseRakazoIgnore(rawIgnore);
+
   const queue: string[] = [rootPath];
   const visitedDirs = new Set<string>();
   const filePaths: string[] = [];
@@ -146,6 +151,7 @@ export async function buildWorkspaceRepoMap(options: BuildRepoMapOptions): Promi
           : `${currentDir}/${entryName}`
         : entry.path || entryName;
       const cleanRel = relPath.replace(/^\/+/, "");
+      if (isPathIgnoredByPatterns(cleanRel, ignorePatterns)) continue;
 
       const isDir = entry.kind === "directory" || entry.kind === "dir";
       if (isDir) {

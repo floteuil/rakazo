@@ -64,3 +64,4 @@ export * from "./voice-factory.js";
 export * from "./wakeup.js";
 export * from "./web-scrape.js";
 export * from "./web-search.js";
+export * from "./workspace-index.js";

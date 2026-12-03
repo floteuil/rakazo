@@ -45,6 +45,12 @@ import {
   VoiceStatusSchema,
 } from "./domain.js";
 import { ProductEventSchema } from "./events.js";
+import { MemoryDecisionEntrySchema } from "./memory-decisions.js";
+import {
+  PermissionEffectSchema,
+  PermissionRuleSchema,
+  PermissionRuleScopeSchema,
+} from "./permission-rules.js";
 import { Id } from "./ids.js";
 import { PromptCompileInputSchema, PromptCompileOutputSchema } from "./prompt-compiler.js";
 import { SearchQueryOutputSchema } from "./search.js";
@@ -148,6 +154,25 @@ export const appContract = {
     remove: oc
       .input(z.object({ botId: Id, deleteMemories: z.boolean().default(false) }))
       .output(z.object({ ok: z.literal(true) })),
+    memoryDecisions: oc
+      .input(z.object({ botId: Id, limit: z.number().int().min(1).max(150).optional() }))
+      .output(z.object({ entries: z.array(MemoryDecisionEntrySchema) })),
+    addPermissionRule: oc
+      .input(
+        z.object({
+          botId: Id,
+          toolPattern: z.string().trim().min(1).max(120),
+          argPattern: z.string().trim().max(240).optional(),
+          effect: PermissionEffectSchema,
+          scope: PermissionRuleScopeSchema.default("bot"),
+          threadId: z.string().optional(),
+          reason: z.string().max(240).optional(),
+        }),
+      )
+      .output(z.object({ rule: PermissionRuleSchema, rules: z.array(PermissionRuleSchema) })),
+    removePermissionRule: oc
+      .input(z.object({ botId: Id, ruleId: z.string().min(1) }))
+      .output(z.object({ rules: z.array(PermissionRuleSchema) })),
   },
   threads: {
     get: oc.input(z.object({ botId: Id })).output(ThreadSnapshotSchema),

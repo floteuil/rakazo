@@ -10,6 +10,11 @@ export {
 } from "./FileDiffCard.js";
 
 export {
+  BotGovernancePanels,
+  type BotGovernancePanelsProps,
+} from "./BotGovernancePanels.js";
+
+export {
   ChoiceChipsCard,
   type ChoiceChipsCardProps,
   type ChoiceBlock,

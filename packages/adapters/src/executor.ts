@@ -24,9 +24,11 @@ import {
   buildRoutineRunTrackBannerFr,
   computeCompactLineDiff,
   DECLINED_BY_PERSON_FR,
+  detectDuplicateMemoryContent,
   enforceMemoryBudget,
-  evaluateToolExecutionPolicy,
+  evaluateToolPermissionPipeline,
   type ExecutionMode,
+  extractBotPermissionRules,
   extractRoutineParts,
   formatContentWithLineHashes,
   formatLearnedSkillsIndexPrompt,
@@ -45,7 +47,6 @@ import {
   parseSearchReplaceBlocks,
   type QuietHoursPolicy,
   resolveBotExecutionMode,
-  resolveToolApprovalStatus,
   SOVEREIGN_SKILLS_CATALOG,
   type StandingRule,
   type SurgicalPatchEdit,
@@ -74,7 +75,7 @@ import {
   recordPromptExecutionLogAsync,
   type ThreadEvents,
 } from "@rakazo/db";
-import { builtinAgentTools, vibeCodeP0AgentTools } from "./builtin-tools.js";
+import { builtinAgentTools, vibeCodeP0AgentTools, vibeCodeP1AgentTools } from "./builtin-tools.js";
 import { archiveSpawnedBot, spawnBot } from "./child-bots.js";
 import {
   collectLogIds,
@@ -128,7 +129,12 @@ import {
   LEGACY_HISTORY_WINDOW_SIZE,
   shouldEnqueueCompaction,
 } from "./history-compaction.js";
-import { appendBoundedMemoryArchive, loadAgentMemoryContext } from "./memory-context.js";
+import {
+  appendBoundedMemoryArchive,
+  loadAgentMemoryContext,
+  readBotMemoryDecisions,
+  recordBotMemoryDecision,
+} from "./memory-context.js";
 import { FreeOmniRouteAdapter } from "./omniroute-adapter.js";
 import { toOAuthCredential } from "./pi-credentials.js";
 import {
@@ -153,6 +159,7 @@ import {
 } from "./thread-artifacts.js";
 import { executeWebScrape } from "./web-scrape.js";
 import { executeWebSearch } from "./web-search.js";
+import { searchWorkspaceIndexed } from "./workspace-index.js";
 
 const modelCredentialLocks = new Map<string, Promise<void>>();
 const READ_ONLY_AGENT_TOOLS = new Set([
@@ -160,6 +167,8 @@ const READ_ONLY_AGENT_TOOLS = new Set([
   "list_files",
   "read_file",
   "repo_map",
+  "workspace_search",
+  "memory_decisions",
   "request_takeover",
   "run_subagent",
   "web_search",
@@ -289,6 +298,8 @@ const BUILTIN_SYSTEM_PLATFORM_FALLBACK: Readonly<Record<string, string>> = {
   repo_map: "read_file",
   edit_file_patch: "write_file",
   code_mode_run: "list_files",
+  workspace_search: "read_file",
+  memory_decisions: "list_files",
 };
 
 export function isToolPermitted(toolName: string, mcpConfig?: BotMcpConfig | null): boolean {
@@ -838,10 +849,11 @@ export function createRunExecutor(deps: ExecutorDeps) {
         const graphical =
           computer.kind !== "desktop" && deps.sandbox.describe().capabilities.graphical;
         const builtins = graphical
-          ? [...builtinAgentTools, ...vibeCodeP0AgentTools]
+          ? [...builtinAgentTools, ...vibeCodeP0AgentTools, ...vibeCodeP1AgentTools]
           : [
               ...builtinAgentTools.filter((tool) => !GRAPHICAL_AGENT_TOOLS.has(tool.name)),
               ...vibeCodeP0AgentTools,
+              ...vibeCodeP1AgentTools,
             ];
         const allDiscovered = [
           ...builtins,
@@ -884,6 +896,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
         const botStandingRules: StandingRule[] = Array.isArray(botMetaObj?.standingRules)
           ? (botMetaObj.standingRules as StandingRule[])
           : [];
+        const botPermissionRules = extractBotPermissionRules(botMetaObj);
         const botRequireApprovalTools = new Set<string>(
           Array.isArray(botMetaObj?.requireApprovalTools)
             ? (botMetaObj.requireApprovalTools as unknown[]).map((t) => String(t).toLowerCase())
@@ -910,38 +923,43 @@ export function createRunExecutor(deps: ExecutorDeps) {
               error: `Tool '${name}' is not permitted for this bot. Execution was blocked by security policy.`,
             };
           }
-          const policyDecision = evaluateToolExecutionPolicy(
-            name,
+          const inspection = evaluateToolPermissionPipeline({
+            toolName: name,
             args,
             executionMode,
-            isReadOnlyAgentToolCall,
-          );
-          if (policyDecision.decision === "deny") {
+            isReadOnlyFn: isReadOnlyAgentToolCall,
+            permissionRules: botPermissionRules,
+            standingRules: botStandingRules,
+            requireApprovalTools: botRequireApprovalTools,
+            declinedTools: botDeclinedTools,
+            handledByPersonTools: botHandledTools,
+            agentId: bot.id,
+            threadId: thread.id,
+          });
+          if (inspection.decision === "deny") {
+            if (inspection.source === "declined") {
+              return { error: DECLINED_BY_PERSON_FR };
+            }
             return {
               error:
-                policyDecision.reasonFr ??
-                `Exécution de '${name}' bloquée par ExecPolicy (${policyDecision.matchedRule ?? executionMode}).`,
-              blockedByPolicy: policyDecision.matchedRule ?? executionMode,
+                inspection.reasonFr ??
+                `Exécution de '${name}' bloquée par politique de gouvernance (${inspection.matchedRuleId ?? inspection.source}).`,
+              blockedByPolicy: inspection.matchedRuleId ?? inspection.source,
               mode: executionMode,
             };
           }
-          const lowerToolName = name.toLowerCase();
-          if (botDeclinedTools.has(lowerToolName)) {
-            return { error: DECLINED_BY_PERSON_FR };
-          }
-          if (botHandledTools.has(lowerToolName)) {
+          if (inspection.handledByPerson) {
             return { ok: true, handledByPerson: true, notice: HANDLED_BY_PERSON_FR };
           }
-          if (botRequireApprovalTools.has(lowerToolName)) {
-            const approval = resolveToolApprovalStatus(botStandingRules, name, {
-              threadId: thread.id,
-              agentId: bot.id,
-            });
-            if (approval === "needs_approval") {
-              return {
-                error: `Approbation humaine requise pour '${name}'. Utilisez une demande explicite à l'utilisateur avant d'exécuter cette action.`,
-              };
-            }
+          if (inspection.decision === "ask") {
+            return {
+              error:
+                inspection.reasonFr ??
+                `Approbation humaine requise pour '${name}'. Utilisez une demande explicite à l'utilisateur ou ajoutez une règle dans les paramètres de l'agent.`,
+              approvalRequired: true,
+              toolName: name,
+              suggestedRulePattern: inspection.suggestedRulePattern ?? name,
+            };
           }
           const applied = isReadOnlyAgentToolCall(name, args)
             ? undefined
@@ -1237,7 +1255,98 @@ export function createRunExecutor(deps: ExecutorDeps) {
             return writeAndPublishSnapshot(filePath, patched.updatedContent, previousContent, {
               appliedCount: patched.appliedCount,
               strategies: patched.strategies,
+              ...(args.verify === true
+                ? {
+                    verification: await (async () => {
+                      const lowerPath = filePath.toLowerCase();
+                      if (lowerPath.endsWith(".json")) {
+                        try {
+                          JSON.parse(patched.updatedContent);
+                          return { ok: true, kind: "json_parse" };
+                        } catch (jsonErr) {
+                          return {
+                            ok: false,
+                            kind: "json_parse",
+                            diagnostics:
+                              jsonErr instanceof Error ? jsonErr.message : String(jsonErr),
+                          };
+                        }
+                      }
+                      if (/\.(?:mjs|cjs|js)$/.test(lowerPath)) {
+                        const cwd = resolveBotWorkspaceCwd(computerMode, bot.id, undefined);
+                        const resolvedTarget = resolveBotWorkspacePath(
+                          computerMode,
+                          bot.id,
+                          filePath,
+                        );
+                        const res = await runSandboxCommand(
+                          deps.sandbox,
+                          computer,
+                          ["node", "--check", resolvedTarget],
+                          cwd,
+                          context,
+                        ).catch(() => null);
+                        if (res) {
+                          return {
+                            ok: res.code === 0,
+                            kind: "node_check",
+                            ...(res.code !== 0 ? { diagnostics: res.stderr.slice(0, 800) } : {}),
+                          };
+                        }
+                      }
+                      return { ok: true, kind: "utf8_patched" };
+                    })(),
+                  }
+                : {}),
             });
+          }
+          if (name === "workspace_search") {
+            const query = String(args.query ?? "").trim();
+            const requestedRoot = typeof args.path === "string" ? args.path : "";
+            const limit =
+              typeof args.limit === "number" && Number.isFinite(args.limit) ? args.limit : 6;
+            return searchWorkspaceIndexed({
+              botId: bot.id,
+              query,
+              rootPath: requestedRoot,
+              limit,
+              signal: context.signal,
+              listFiles: async (relPath) => {
+                const entries = await deps.sandbox.listFiles(
+                  computer,
+                  resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                  context,
+                );
+                return entries.map((entry) => ({
+                  ...entry,
+                  path: displayBotWorkspacePath(computerMode, bot.id, relPath, entry.path),
+                }));
+              },
+              readFile: async (relPath) => {
+                try {
+                  const bytes = await deps.sandbox.readFile(
+                    computer,
+                    resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                    context,
+                    { maxBytes: 45_000 },
+                  );
+                  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+                } catch {
+                  return null;
+                }
+              },
+            });
+          }
+          if (name === "memory_decisions") {
+            const limit =
+              typeof args.limit === "number" && Number.isFinite(args.limit)
+                ? Math.min(Math.max(1, args.limit), 150)
+                : 20;
+            const decisions = await readBotMemoryDecisions(deps.memory, bot.id, context);
+            return {
+              total: decisions.length,
+              entries: decisions.slice(-limit).reverse(),
+            };
           }
           if (name === "code_mode_run") {
             const code = String(args.code ?? "");
@@ -1406,6 +1515,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
             }
 
             const rawContent = String(args.content ?? "");
+            const targetPath = String(args.path ?? "MEMORY.md");
             const ownerMessages = [
               ...history.filter((m) => m.role === "user").map((m) => m.content),
               ...(run.trigger === "user" && task.prompt ? [task.prompt] : []),
@@ -1417,11 +1527,54 @@ export function createRunExecutor(deps: ExecutorDeps) {
               trigger: run.trigger ?? "user",
             });
             if (!safety.allowed) {
-              return finish({ error: safety.reasonFr ?? "Sauvegarde mémoire refusée." });
+              const reasonFr = safety.reasonFr ?? "Sauvegarde mémoire refusée.";
+              const isSecretBlock =
+                containsSecret(rawContent, runSecrets) || /clé|secret|token/i.test(reasonFr);
+              await recordBotMemoryDecision(
+                deps.memory,
+                {
+                  botId: bot.id,
+                  kind: isSecretBlock ? "secret_rejected" : "safety_rejected",
+                  path: targetPath,
+                  summary: rawContent.slice(0, 120),
+                  reasonFr,
+                  runId,
+                  threadId: thread.id,
+                },
+                context,
+              ).catch(() => undefined);
+              return finish({ error: reasonFr });
             }
 
             const sanitizedContent = maskSensitiveData(rawContent);
-            const targetPath = String(args.path ?? "MEMORY.md");
+            const existingSnap = await deps.memory
+              .read({ scope: "bot", botId: bot.id, path: targetPath }, context)
+              .catch(() => null);
+            const existingDocContent =
+              existingSnap?.documents.find((d) => d.path === targetPath)?.content ?? "";
+            const dupCheck = detectDuplicateMemoryContent(existingDocContent, sanitizedContent);
+            if (dupCheck.duplicate) {
+              await recordBotMemoryDecision(
+                deps.memory,
+                {
+                  botId: bot.id,
+                  kind: "duplicate_skipped",
+                  path: targetPath,
+                  summary: dupCheck.matchedLine ?? sanitizedContent.slice(0, 120),
+                  reasonFr: "Contenu déjà présent à l'identique dans la mémoire active.",
+                  runId,
+                  threadId: thread.id,
+                },
+                context,
+              ).catch(() => undefined);
+              return finish({
+                ok: true,
+                skippedDuplicate: true,
+                path: targetPath,
+                notice: "Mémorisation ignorée : ces faits figurent déjà dans la mémoire durable.",
+              });
+            }
+
             const modelKey = botModelKey;
             const enforcement = enforceMemoryBudget(sanitizedContent, modelKey);
 
@@ -1437,6 +1590,19 @@ export function createRunExecutor(deps: ExecutorDeps) {
               context,
             );
 
+            await recordBotMemoryDecision(
+              deps.memory,
+              {
+                botId: bot.id,
+                kind: "accepted",
+                path: targetPath,
+                summary: sanitizedContent.slice(0, 140),
+                runId,
+                threadId: thread.id,
+              },
+              context,
+            ).catch(() => undefined);
+
             // Archivage LRU automatique sans écrasement des lignes excédentaires
             if (enforcement.evictedLines.length > 0) {
               await appendBoundedMemoryArchive(
@@ -1445,6 +1611,18 @@ export function createRunExecutor(deps: ExecutorDeps) {
                   scope: "bot",
                   botId: bot.id,
                   evictedLines: enforcement.evictedLines,
+                  runId,
+                  threadId: thread.id,
+                },
+                context,
+              ).catch(() => undefined);
+              await recordBotMemoryDecision(
+                deps.memory,
+                {
+                  botId: bot.id,
+                  kind: "evicted_lru",
+                  path: "memory/archive.md",
+                  summary: `${enforcement.evictedLines.length} ligne(s) archivée(s) depuis ${targetPath}`,
                   runId,
                   threadId: thread.id,
                 },

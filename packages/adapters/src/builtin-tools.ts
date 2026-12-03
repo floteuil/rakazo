@@ -395,6 +395,11 @@ export const vibeCodeP0AgentTools: ConnectorTool[] = [
             required: ["replace"],
           },
         },
+        verify: {
+          type: "boolean",
+          description:
+            "Optional. When true, runs lightweight post-edit syntax/diagnostic verification (JSON parse or node/tsc check when available in sandbox).",
+        },
       },
       required: ["path"],
     },
@@ -417,6 +422,47 @@ export const vibeCodeP0AgentTools: ConnectorTool[] = [
         },
       },
       required: ["code"],
+    },
+  },
+];
+
+/**
+ * Outils additifs Rakazo VibeCode P1 injectés dans l'exécuteur (`workspace_search` avec
+ * support `.rakazoignore`/Qdrant/BM25 et `memory_decisions` pour l'audit mémoire).
+ */
+export const vibeCodeP1AgentTools: ConnectorTool[] = [
+  {
+    name: "workspace_search",
+    description:
+      "Search indexed files in this bot's workspace by keywords/concepts (BM25 + optional Qdrant sync), respecting `.rakazoignore` and secret exclusions. Returns ranked chunks with exact line numbers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keywords, symbol names, or natural query." },
+        path: {
+          type: "string",
+          description: "Optional subdirectory to restrict the search.",
+        },
+        limit: {
+          type: "number",
+          description: "Maximum chunks to return (default 6, max 15).",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "memory_decisions",
+    description:
+      "Inspect the durable memory audit log (accepted saves, duplicate skips, safety rejections, and LRU archive evictions) for this bot.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: {
+          type: "number",
+          description: "Optional maximum recent decisions to return (default 20).",
+        },
+      },
     },
   },
 ];

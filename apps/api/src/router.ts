@@ -37,6 +37,7 @@ import {
   type PiOAuthLogins,
   probeOmniRouteHealth,
   provisionComputer,
+  readBotMemoryDecisions,
   recordDiagnosticIncident,
   releaseComputerExecutionLease,
   resolveBotWorkspacePath,
@@ -61,9 +62,12 @@ import {
   type BotInferenceConfig,
   type ComputerStatus,
   DEFAULT_PROMPT_COMPILER_MODEL,
+  extractBotPermissionRules,
   findDuplicateActiveRun,
+  isBannedAutoApproveTarget,
   type Me,
   type MessageBlock,
+  type PermissionRule,
   type TelemetryLogEntry,
   type ThreadSnapshot,
 } from "@rakazo/contracts";
@@ -473,6 +477,81 @@ export function createRouter(deps: RouterDeps) {
           { deleteMemories: input.deleteMemories },
         );
         return { ok: true as const };
+      }),
+      memoryDecisions: authed.bots.memoryDecisions.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        const entries = await readBotMemoryDecisions(deps.memory, bot.id, {
+          operationId: "memory-decisions",
+          traceId: bot.id,
+          workspaceId: context.actor.workspaceId,
+          userId: context.actor.userId,
+          botId: bot.id,
+          signal: new AbortController().signal,
+        });
+        const limit = input.limit ?? 50;
+        return { entries: entries.slice(-limit).reverse() };
+      }),
+      addPermissionRule: authed.bots.addPermissionRule.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        if (
+          input.effect === "allow" &&
+          isBannedAutoApproveTarget(
+            input.toolPattern,
+            input.argPattern ? { command: input.argPattern, path: input.argPattern } : undefined,
+          )
+        ) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: `Par sécurité (ExecPolicy), '${input.toolPattern}' ne peut pas faire l'objet d'une règle d'auto-approbation permanente.`,
+          });
+        }
+        const currentMeta =
+          bot.metadata && typeof bot.metadata === "object" && !Array.isArray(bot.metadata)
+            ? (bot.metadata as Record<string, unknown>)
+            : {};
+        const existingRules = extractBotPermissionRules(currentMeta);
+        const newRule: PermissionRule = {
+          id: `pr_${randomUUID().slice(0, 8)}`,
+          toolPattern: input.toolPattern.trim(),
+          ...(input.argPattern?.trim() ? { argPattern: input.argPattern.trim() } : {}),
+          effect: input.effect,
+          scope: input.scope,
+          ...(input.scope === "thread" && bot.thread
+            ? { threadId: input.threadId ?? bot.thread.id }
+            : {}),
+          createdAt: new Date().toISOString(),
+          ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+        };
+        const updatedRules = [
+          ...existingRules.filter(
+            (r) =>
+              !(
+                r.toolPattern.toLowerCase() === newRule.toolPattern.toLowerCase() &&
+                (r.argPattern ?? "").toLowerCase() === (newRule.argPattern ?? "").toLowerCase() &&
+                r.scope === newRule.scope
+              ),
+          ),
+          newRule,
+        ].slice(-50);
+        await repos.updateBot(context.actor, {
+          botId: bot.id,
+          metadata: { ...currentMeta, permissionRules: updatedRules },
+        });
+        return { rule: newRule, rules: updatedRules };
+      }),
+      removePermissionRule: authed.bots.removePermissionRule.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        const currentMeta =
+          bot.metadata && typeof bot.metadata === "object" && !Array.isArray(bot.metadata)
+            ? (bot.metadata as Record<string, unknown>)
+            : {};
+        const updatedRules = extractBotPermissionRules(currentMeta).filter(
+          (rule) => rule.id !== input.ruleId,
+        );
+        await repos.updateBot(context.actor, {
+          botId: bot.id,
+          metadata: { ...currentMeta, permissionRules: updatedRules },
+        });
+        return { rules: updatedRules };
       }),
     },
     threads: {

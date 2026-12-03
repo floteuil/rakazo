@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Rakazo VibeCode P1 (`ToolInspectionManager` Wildcard Rules, `.rakazoignore`, `workspace_search`, `MemoryDecisions` & Post-Patch Verify)**:
+  - **Composable `ToolInspectionManager` & Wildcard Permission Rules (`permission-rules.ts`)**: Glob wildcard rules per bot/thread (`toolPattern`, `argPattern`, `allow | ask | deny`) with strict precedence (`ExecPolicy` & `Plan` never bypassable) and Codex `isBannedAutoApproveTarget` guard preventing silent auto-approval of `bash -c`, `python -c`, `rm`, `git push`, or critical tools. Managed via `bots.addPermissionRule` / `bots.removePermissionRule` and the Web UI governance panel.
+  - **`.rakazoignore` + `workspace_search` (BM25 + Optional Qdrant) & `MemoryDecisions` Audit (`memory-decisions.ts`)**: Line-cited workspace search respecting `.rakazoignore` & secret exclusions with `$0.00` BM25 + optional Qdrant sync, duplicate memory prevention (`detectDuplicateMemoryContent`), isolated `.rakazo/memory-decisions.json` audit trail (`bots.memoryDecisions`, `memory_decisions` tool, and Web UI audit viewer).
+  - **Post-Patch Syntax Auto-Verification**: Optional `verify: true` flag on `edit_file_patch` running lightweight `.json` / `.js` syntax checks in the same turn.
+  - Documentation added in `docs/VIBECODE_P1_ARCHITECTURE.md`.
 - **Rakazo VibeCode P0 (`Plan/Act` + `ExecPolicy`, `edit_file_patch`, `repo_map`, Snapshots/Rollback & `CodeMode`)**:
   - **Execution Mode `Plan` (strict read-only) ↔ `Act` (execution)** with permanent `ExecPolicy` shell guardrails (`rm -rf /`, `.env`/SSH secret reads, `curl | sh`, `sudo`), tool-list filtering in `executor.ts`, and a 1-tap `⚡ Act | 🛡️ Plan` toggle bar above the composer.
   - **Surgical Code Intelligence (`repo_map`, `read_file(with_hashes: true)`, `edit_file_patch`)**: Token-budgeted workspace symbol/centrality mapping, FNV-1a `<line>#<hash4>` line-anchored edits + Aider `SEARCH/REPLACE` fuzzy-indent patches (`applySurgicalPatch`), automatic `.rakazo/snapshots/` pre-edit backups, compact Myers `file_diff` chat blocks (`FileDiffCard`), and authenticated 1-click restoration (`threads.rollbackFile`).

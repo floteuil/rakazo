@@ -1,10 +1,15 @@
 import type { AdapterContext, MemorySnapshot, MemoryStore } from "@rakazo/adapter-kit";
 import {
+  appendMemoryDecisionEntry,
   buildMemoryArchiveEntry,
   enforceMemoryBudget,
   LEARNED_SKILLS_MEMORY_PATH,
+  MEMORY_DECISIONS_PATH,
   type MemoryBudgetProfile,
+  type MemoryDecisionEntry,
+  type MemoryDecisionKind,
   maskSensitiveData,
+  parseMemoryDecisionsDocument,
   resolveMemoryBudget,
 } from "@rakazo/contracts";
 
@@ -169,4 +174,57 @@ function truncateUtf8(value: string, maxBytes: number): string {
 function memoryTimestamp(updatedAt: string | undefined): number {
   const timestamp = Date.parse(updatedAt ?? "");
   return Number.isFinite(timestamp) ? timestamp : 0;
+}
+
+export async function readBotMemoryDecisions(
+  memory: MemoryStore,
+  botId: string,
+  context: AdapterContext,
+): Promise<MemoryDecisionEntry[]> {
+  try {
+    const snap = await memory.read({ scope: "bot", botId, path: MEMORY_DECISIONS_PATH }, context);
+    const doc = snap.documents.find((d) => d.path === MEMORY_DECISIONS_PATH);
+    return doc?.content ? parseMemoryDecisionsDocument(doc.content) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function recordBotMemoryDecision(
+  memory: MemoryStore,
+  params: {
+    botId: string;
+    kind: MemoryDecisionKind;
+    path: string;
+    summary: string;
+    reasonFr?: string;
+    runId?: string;
+    threadId?: string;
+  },
+  context: AdapterContext,
+): Promise<MemoryDecisionEntry> {
+  const existing = await readBotMemoryDecisions(memory, params.botId, context);
+  const entry: MemoryDecisionEntry = {
+    id: `md_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    kind: params.kind,
+    path: params.path || "MEMORY.md",
+    summary: maskSensitiveData(params.summary).replace(/\s+/g, " ").trim().slice(0, 300),
+    ...(params.reasonFr ? { reasonFr: params.reasonFr.slice(0, 300) } : {}),
+    ...(params.runId ? { runId: params.runId } : {}),
+    ...(params.threadId ? { threadId: params.threadId } : {}),
+  };
+  const updated = appendMemoryDecisionEntry(existing, entry);
+  await memory.commit(
+    {
+      scope: "bot",
+      botId: params.botId,
+      path: MEMORY_DECISIONS_PATH,
+      content: JSON.stringify(updated, null, 2),
+      sourceRunId: params.runId,
+      sourceThreadId: params.threadId,
+    },
+    context,
+  );
+  return entry;
 }
