@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Mobile & Web UI Crash Resilience (Zero-Regression Anti-Black-Screen Hardening)**:
+  - **Multi-Layer React `ResilientErrorBoundary`** (`apps/web/src/components/chat/ResilientErrorBoundary.tsx`, wired in `App.tsx` & per-message in `Shell.tsx`): Prevents full-page black-screen unmounts on transient DOM or render errors, with 1-shot automatic recovery for `removeChild` / `insertBefore` browser mutations, readable plain-text fallback cards in the transcript, 1-tap manual retry/reload, and automatic Flight Recorder telemetry (`reportClientDiagnosticError`).
+  - **Anti-Translate Streaming DOM Protection**: Switched `apps/web/index.html` to `lang="fr" translate="no"` + `<meta name="google" content="notranslate" />` and marked `.rk-chat-markdown` and transcript message wrappers `translate="no"` to eliminate Chrome Android auto-translate DOM collisions during token streaming.
+  - **Mobile Memory & Streaming Render Guards**: Added lightweight plain streaming fallback above `40 KB` in `ChatMarkdown` (`packages/chat-ui/src/markdown.web.tsx`) and expandable `24 KB` initial truncation in `ToolActivityAccordion.tsx`.
+  - Documentation added in `docs/MOBILE_CRASH_RESILIENCE.md`.
 - **Rakazo VibeCode P3 (Signed Inbound HMAC Webhooks, Prompt Arena A/B & Documentation Hub)**:
   - **Signed Inbound Webhooks (`POST /api/webhooks/trigger/:botId`, `inbound-webhooks.ts`)**: Cryptographically authenticated external agent triggers for n8n, Windmill, and GitHub using `X-Rakazo-Signature: t=<unix>,v1=<hmac_sha256>` verified in constant time with a 300s anti-replay window, 32 KB payload limit, per-bot rate limiting, AES-256-GCM encrypted secrets via `EncryptedSecretStore`, `<untrusted_tool_result>` tag neutralization, `bots.getWebhookStatus` / `bots.configureWebhook` RPCs, and a collapsible HMAC configuration panel in `BotGovernancePanels`.
   - **Prompt Arena A/B Benchmark (`prompts.arena`, `executePromptArena`, `PromptArenaModal`)**: Parallel A/B prompt & track benchmark comparing candidate prompts across OmniRoute Free (`$0.00`) and OpenRouter on latency, token usage, deterministic 0-token structural quality score (`scoreArenaResponse`), secret redaction, and 1-click adoption during bot creation and editing.

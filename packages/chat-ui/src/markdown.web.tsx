@@ -17,7 +17,9 @@ type MarkdownHast = {
 
 const StreamingSourceContext = createContext<string | undefined>(undefined);
 
-function extractFencedCode(node: MarkdownHast | undefined): { lang: string; source: string } | undefined {
+function extractFencedCode(
+  node: MarkdownHast | undefined,
+): { lang: string; source: string } | undefined {
   const code = node?.children?.find((child) => child.tagName === "code");
   const classNames = code?.properties?.className;
   const languageClass = Array.isArray(classNames)
@@ -28,7 +30,10 @@ function extractFencedCode(node: MarkdownHast | undefined): { lang: string; sour
   return source.trim() ? { lang, source: source.trimEnd() } : undefined;
 }
 
-function isFenceClosedInStream(node: MarkdownHast | undefined, streamingSource: string | undefined): boolean {
+function isFenceClosedInStream(
+  node: MarkdownHast | undefined,
+  streamingSource: string | undefined,
+): boolean {
   if (streamingSource === undefined) return true;
   const start = node?.position?.start?.offset;
   const end = node?.position?.end?.offset;
@@ -100,14 +105,45 @@ const components: Components = {
   pre: MarkdownPre as Components["pre"],
 };
 
+export const MAX_STREAMING_MARKDOWN_AST_CHARS = 40_000;
+
 export const ChatMarkdown = memo(function ChatMarkdown({
   children,
   streaming = false,
 }: ChatMarkdownProps) {
+  // Sur mobile, re-parser un AST Markdown de >40 Ko à chaque token reçu peut saturer le thread UI :
+  // on bascule temporairement en texte brut léger pendant le streaming, puis Markdown complet dès la fin.
+  if (streaming && children.length > MAX_STREAMING_MARKDOWN_AST_CHARS) {
+    const tail = children.slice(-16_000);
+    return (
+      <div
+        translate="no"
+        className="rk-chat-markdown rk-chat-markdown-streaming notranslate"
+        data-testid="chat-markdown-streaming-guard"
+      >
+        <div className="mb-1.5 text-[11px] opacity-65">
+          Réponse longue en streaming ({Math.round(children.length / 1024)} Ko — mise en forme à la
+          fin)…
+        </div>
+        <pre className="whitespace-pre-wrap break-words font-sans text-[14.5px] leading-relaxed m-0">
+          {tail}
+        </pre>
+        <span aria-hidden="true" className="rk-chat-markdown-cursor" />
+      </div>
+    );
+  }
+
   const source = streaming ? closeUnterminatedFence(children) : children;
 
   return (
-    <div className={streaming ? "rk-chat-markdown rk-chat-markdown-streaming" : "rk-chat-markdown"}>
+    <div
+      translate="no"
+      className={
+        streaming
+          ? "rk-chat-markdown rk-chat-markdown-streaming notranslate"
+          : "rk-chat-markdown notranslate"
+      }
+    >
       <StreamingSourceContext.Provider value={streaming ? children : undefined}>
         <ReactMarkdown
           components={components}
@@ -130,4 +166,3 @@ export const ChatMarkdown = memo(function ChatMarkdown({
 export type { ChatMarkdownProps } from "./markdown";
 export { N8nWorkflowCanvas, type N8nWorkflowCanvasProps } from "./N8nWorkflowCanvas";
 export { parseN8nWorkflowJson, type ParsedN8nWorkflow } from "./n8n-workflow";
-

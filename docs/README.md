@@ -16,6 +16,7 @@ Bienvenue dans l'index documentaire officiel du monorepo **Rakazo** (Web React 1
 | [Runtime Ordinateur & Sandboxes](./computer-runtime.md) | Architecture Docker, E2B, Daytona et navigateur distant |
 | [Sortie & Build Mobile](./mobile-release.md) | Compilation et distribution iOS/Android Expo |
 | [Notes de Performance](./performance.md) | Optimisation KV Prefix Cache, découpage Rollup et latence runtime |
+| [Résilience Anti-Crash Mobile & UI](./MOBILE_CRASH_RESILIENCE.md) | Pare-chocs `ResilientErrorBoundary`, protection `notranslate`, streaming >40 Ko & sorties outils |
 
 ---
 

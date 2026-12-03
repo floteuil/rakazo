@@ -9,6 +9,8 @@ export interface ToolActivityAccordionProps {
   defaultExpanded?: boolean;
 }
 
+export const MAX_TOOL_ACCORDION_PREVIEW_CHARS = 24_000;
+
 export function ToolActivityAccordion({
   toolName,
   status,
@@ -18,6 +20,14 @@ export function ToolActivityAccordion({
   defaultExpanded = false,
 }: ToolActivityAccordionProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const [showFullResult, setShowFullResult] = useState(false);
+
+  const isLargeResult =
+    typeof result === "string" && result.length > MAX_TOOL_ACCORDION_PREVIEW_CHARS;
+  const visibleResult =
+    isLargeResult && !showFullResult && result
+      ? `${result.slice(0, MAX_TOOL_ACCORDION_PREVIEW_CHARS)}\n\n… (tronqué pour protéger la fluidité mobile · ${Math.round(result.length / 1024)} Ko au total)`
+      : result;
 
   const formattedDuration =
     durationMs !== undefined && durationMs !== null
@@ -51,9 +61,7 @@ export function ToolActivityAccordion({
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass}`}
             aria-label={`Status: ${status}`}
           />
-          <span className="truncate font-mono font-medium text-neutral-200">
-            {toolName}
-          </span>
+          <span className="truncate font-mono font-medium text-neutral-200">{toolName}</span>
         </div>
         <div className="flex shrink-0 items-center gap-2 text-xs text-neutral-400">
           {formattedDuration && (
@@ -82,13 +90,27 @@ export function ToolActivityAccordion({
               </pre>
             </div>
           )}
-          {result !== undefined && result !== null && (
+          {visibleResult !== undefined && visibleResult !== null && (
             <div data-testid="tool-result-section">
-              <span className="text-[10px] font-semibold tracking-wider text-neutral-500 uppercase select-none">
-                Output
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold tracking-wider text-neutral-500 uppercase select-none">
+                  Output
+                </span>
+                {isLargeResult ? (
+                  <button
+                    type="button"
+                    data-testid="tool-result-expand-btn"
+                    onClick={() => setShowFullResult((prev) => !prev)}
+                    className="rounded border border-neutral-700 px-2 py-0.5 text-[10.5px] text-neutral-300 hover:bg-neutral-800 cursor-pointer"
+                  >
+                    {showFullResult
+                      ? "Réduire la sortie"
+                      : `Afficher tout (${Math.round((result?.length ?? 0) / 1024)} Ko)`}
+                  </button>
+                ) : null}
+              </div>
               <pre className="mt-1 max-h-60 overflow-x-auto overflow-y-auto rounded bg-neutral-900/90 p-2 font-mono text-xs text-neutral-300 whitespace-pre-wrap">
-                {result}
+                {visibleResult}
               </pre>
             </div>
           )}

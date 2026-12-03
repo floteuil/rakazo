@@ -54,7 +54,7 @@ Rakazo is in beta. Learn more at [rakazo.com](https://rakazo.com).
   - Interactive SVG **n8n Workflow Canvas** (`N8nWorkflowCanvas`) and zero-network CSP **Sandboxed Artifact Preview** (`SandboxedArtifactModal` without `allow-same-origin`).
 - **Voice Mode**: Speak replies, dictate, and call a bot (ElevenLabs, OpenAI, Cartesia).
 - **Shared Team Computers & Private Sandboxes**: Browser, terminal, file, and desktop access (Docker, E2B, Daytona).
-- **Full-Stack Multi-Device WebUI**: Responsive mobile-first design (320px to 1440px+), safe area support, touch-first interactions, calibrated Zinc/Emerald/Sky telemetry cockpit, and multi-chunk Rollup bundle splitting (`vendor-react`, `vendor-icons`, `vendor-markdown`, `rakazo-catalogs`) keeping every chunk under `500 kB`.
+- **Full-Stack Multi-Device & Anti-Crash WebUI**: Responsive mobile-first design (320px to 1440px+), safe area support, multi-layer React `ResilientErrorBoundary` (app-wide + per-message with transient DOM self-healing and Boîte Noire telemetry), `notranslate` Chrome Android streaming protection, 40 KB streaming Markdown guard, 24 KB expandable `ToolActivityAccordion` cap, calibrated Zinc/Emerald/Sky telemetry cockpit, and multi-chunk Rollup bundle splitting keeping every chunk crisp. See [docs/MOBILE_CRASH_RESILIENCE.md](./docs/MOBILE_CRASH_RESILIENCE.md).
 
 ## Demo
 
@@ -155,6 +155,7 @@ COMPUTER_E2E_MODEL=<vision-capable-openrouter-model-id> pnpm test:computer
 ```
 
 - [**Documentation Hub (Complete Index)**](./docs/README.md)
+- [Mobile & Web UI Crash Resilience (`ResilientErrorBoundary` & DOM Guards)](./docs/MOBILE_CRASH_RESILIENCE.md)
 - [VibeCode P3 Architecture (Signed Webhooks & Prompt Arena)](./docs/VIBECODE_P3_ARCHITECTURE.md)
 - [VibeCode P2 Architecture (`/slash` Recipes, `AGENTS.md` & ACP/A2A)](./docs/VIBECODE_P2_ARCHITECTURE.md)
 - [VibeCode P1 Architecture (`ToolInspectionManager`, `.rakazoignore` & Audit)](./docs/VIBECODE_P1_ARCHITECTURE.md)

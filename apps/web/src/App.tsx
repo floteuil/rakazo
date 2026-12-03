@@ -1,6 +1,8 @@
 import { lazy, Suspense, useLayoutEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import { ResilientErrorBoundary } from "./components/chat";
 import { authClient } from "./lib/auth";
+import { reportClientDiagnosticError } from "./lib/client-diagnostics";
 import { markAfterPaint, markOnce } from "./lib/performance";
 import { ShellPage } from "./pages/Shell";
 
@@ -30,28 +32,41 @@ export function App() {
   }
   const user = session.data?.user;
   return (
-    <Suspense fallback={<div className="h-full bg-[#050506]" />}>
-      <Routes>
-        <Route path="/" element={user ? <Navigate to="/app" replace /> : <WelcomePage />} />
-        <Route
-          path="/sign-in"
-          element={user ? <Navigate to="/app" replace /> : <AuthPage mode="in" />}
-        />
-        <Route
-          path="/sign-up"
-          element={user ? <Navigate to="/onboarding" replace /> : <AuthPage mode="up" />}
-        />
-        <Route
-          path="/onboarding"
-          element={user ? <OnboardingPage /> : <Navigate to="/sign-in" replace />}
-        />
-        <Route path="/app" element={user ? <ShellPage /> : <Navigate to="/sign-in" replace />} />
-        <Route
-          path="/app/:botId"
-          element={user ? <ShellPage /> : <Navigate to="/sign-in" replace />}
-        />
-      </Routes>
-    </Suspense>
+    <ResilientErrorBoundary
+      variant="app"
+      resetKey={user?.id ?? "anon"}
+      onError={(error) =>
+        reportClientDiagnosticError({
+          code: "CLIENT_REACT_BOUNDARY_ERROR",
+          title: `Pare-chocs App UI : ${error.message}`,
+          message: error.message,
+          stack: error.stack,
+        })
+      }
+    >
+      <Suspense fallback={<div className="h-full bg-[#050506]" />}>
+        <Routes>
+          <Route path="/" element={user ? <Navigate to="/app" replace /> : <WelcomePage />} />
+          <Route
+            path="/sign-in"
+            element={user ? <Navigate to="/app" replace /> : <AuthPage mode="in" />}
+          />
+          <Route
+            path="/sign-up"
+            element={user ? <Navigate to="/onboarding" replace /> : <AuthPage mode="up" />}
+          />
+          <Route
+            path="/onboarding"
+            element={user ? <OnboardingPage /> : <Navigate to="/sign-in" replace />}
+          />
+          <Route path="/app" element={user ? <ShellPage /> : <Navigate to="/sign-in" replace />} />
+          <Route
+            path="/app/:botId"
+            element={user ? <ShellPage /> : <Navigate to="/sign-in" replace />}
+          />
+        </Routes>
+      </Suspense>
+    </ResilientErrorBoundary>
   );
 }
 

@@ -105,6 +105,7 @@ import {
   MentionPopover,
   MessageActionBar,
   PromptArenaModal,
+  ResilientErrorBoundary,
   SlashRecipePopover,
   TimestampBadge,
   ToolActivityAccordion,
@@ -116,6 +117,7 @@ import { TeachRecordingChrome, TeachStopButton } from "../components/teach/Teach
 import { decodeArtifactBase64, openArtifact } from "../lib/artifact-open";
 import { authClient } from "../lib/auth";
 import { takeInitialBootstrap } from "../lib/bootstrap";
+import { reportClientDiagnosticError } from "../lib/client-diagnostics";
 import {
   beginComposerDraftSubmission,
   readComposerDraft,
@@ -2735,23 +2737,42 @@ export const Transcript = memo(function Transcript({
         </button>
       ) : null}
       {messages.map((message) => (
-        <div key={message.id} data-message-id={message.id} className="w-full">
-          <MessageView
-            botId={botId}
-            message={message}
-            canAnswer={message.id === answerableAskMessageId}
-            onOpenBot={onOpenBot}
-            onAnswer={onAnswer}
-            onSelectChoice={onSelectChoice}
-            onReact={onReact}
-            onRefresh={onRefresh}
-            onAddRoutine={onAddRoutine}
-            onRollbackFile={onRollbackFile}
-            onMemorizeSkill={onMemorizeSkill}
-            voiceReady={voiceReady}
-            speaking={speakingMessageId === message.id}
-            onSpeak={() => onSpeak(message)}
-          />
+        <div
+          key={message.id}
+          data-message-id={message.id}
+          translate="no"
+          className="notranslate w-full"
+        >
+          <ResilientErrorBoundary
+            variant="message"
+            resetKey={`${message.id}:${message.blocks.length}`}
+            fallbackText={speechFromBlocks(message.blocks) ?? undefined}
+            onError={(error) =>
+              reportClientDiagnosticError({
+                code: "CLIENT_MESSAGE_RENDER_ERROR",
+                title: `Pare-chocs Message UI : ${error.message}`,
+                message: error.message,
+                stack: error.stack,
+              })
+            }
+          >
+            <MessageView
+              botId={botId}
+              message={message}
+              canAnswer={message.id === answerableAskMessageId}
+              onOpenBot={onOpenBot}
+              onAnswer={onAnswer}
+              onSelectChoice={onSelectChoice}
+              onReact={onReact}
+              onRefresh={onRefresh}
+              onAddRoutine={onAddRoutine}
+              onRollbackFile={onRollbackFile}
+              onMemorizeSkill={onMemorizeSkill}
+              voiceReady={voiceReady}
+              speaking={speakingMessageId === message.id}
+              onSpeak={() => onSpeak(message)}
+            />
+          </ResilientErrorBoundary>
         </div>
       ))}
       {running ? (

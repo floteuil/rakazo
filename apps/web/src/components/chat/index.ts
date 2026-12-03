@@ -1,4 +1,11 @@
 export {
+  isTransientDomMutationError,
+  ResilientErrorBoundary,
+  type ResilientErrorBoundaryProps,
+} from "./ResilientErrorBoundary.js";
+
+export {
+  MAX_TOOL_ACCORDION_PREVIEW_CHARS,
   ToolActivityAccordion,
   type ToolActivityAccordionProps,
 } from "./ToolActivityAccordion.js";
