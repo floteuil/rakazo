@@ -10,6 +10,9 @@ export type ComputerMode = z.infer<typeof ComputerModeSchema>;
 export const InferenceModeSchema = z.enum(["premium", "free"]);
 export type InferenceMode = z.infer<typeof InferenceModeSchema>;
 
+export const ExecutionModeSchema = z.enum(["act", "plan"]);
+export type ExecutionMode = z.infer<typeof ExecutionModeSchema>;
+
 export const InferenceUsageTagSchema = z.enum([
   "coding",
   "writing",
@@ -75,10 +78,17 @@ export function resolveBotOpenRouterModelId(
   return normalizeOpenRouterModelId(inference?.model) ?? fallbackModelId;
 }
 
+export function resolveBotExecutionMode(
+  inference?: Pick<BotInferenceConfig, "executionMode"> | null,
+): ExecutionMode {
+  return inference?.executionMode === "plan" ? "plan" : "act";
+}
+
 export const BotInferenceConfigSchema = z.object({
   mode: InferenceModeSchema.default("premium"),
   tags: z.array(InferenceUsageTagSchema).max(3, "Maximum 3 usage tags allowed").default([]),
   model: OpenRouterModelIdSchema.optional(),
+  executionMode: ExecutionModeSchema.optional(),
 });
 export type BotInferenceConfig = z.infer<typeof BotInferenceConfigSchema>;
 

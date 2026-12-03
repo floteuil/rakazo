@@ -192,6 +192,23 @@ export const appContract = {
       .output(z.object({ taskId: Id, runId: Id, seq: z.number().int() })),
     stop: oc.input(botId).output(z.object({ ok: z.literal(true) })),
     clear: oc.input(botId).output(z.object({ ok: z.literal(true) })),
+    rollbackFile: oc
+      .input(
+        z.object({
+          botId: Id,
+          messageId: Id,
+          path: z.string().min(1),
+          snapshotPath: z.string().min(1),
+          createdNew: z.boolean().default(false),
+        }),
+      )
+      .output(
+        z.object({
+          ok: z.literal(true),
+          restored: z.boolean(),
+          deletedCreated: z.boolean().optional(),
+        }),
+      ),
     followUp: oc
       .input(z.object({ botId: Id, text: z.string().min(1) }))
       .output(z.object({ ok: z.literal(true) })),

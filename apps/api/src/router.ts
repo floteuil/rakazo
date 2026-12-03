@@ -63,6 +63,7 @@ import {
   DEFAULT_PROMPT_COMPILER_MODEL,
   findDuplicateActiveRun,
   type Me,
+  type MessageBlock,
   type TelemetryLogEntry,
   type ThreadSnapshot,
 } from "@rakazo/contracts";
@@ -622,6 +623,112 @@ export function createRouter(deps: RouterDeps) {
           }
         }
         return { ok: true as const };
+      }),
+      rollbackFile: authed.threads.rollbackFile.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        if (!bot.thread || !bot.computer) throw new IsolationError();
+
+        const normalizedSnap = input.snapshotPath.replace(/\\/g, "/").replace(/^\/+/, "");
+        if (!normalizedSnap.startsWith(".rakazo/snapshots/") || normalizedSnap.includes("..")) {
+          throw new ORPCError("BAD_REQUEST", { message: "Chemin de snapshot invalide." });
+        }
+        if (input.path.includes("..")) {
+          throw new ORPCError("BAD_REQUEST", { message: "Chemin cible invalide." });
+        }
+
+        const message = await deps.prisma.message.findFirst({
+          where: { id: input.messageId, threadId: bot.thread.id },
+        });
+        if (!message) {
+          throw new ORPCError("NOT_FOUND", { message: "Message de modification introuvable." });
+        }
+
+        const currentBlocks = Array.isArray(message.blocks)
+          ? (message.blocks as MessageBlock[])
+          : [];
+        const diffBlock = currentBlocks.find(
+          (b): b is Extract<MessageBlock, { kind: "file_diff" }> =>
+            b.kind === "file_diff" &&
+            b.snapshotPath === input.snapshotPath &&
+            b.path === input.path,
+        );
+        if (!diffBlock) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Bloc file_diff correspondant introuvable.",
+          });
+        }
+        if (diffBlock.rolledBack) {
+          return { ok: true as const, restored: false, deletedCreated: false };
+        }
+
+        const computerMode = parseComputerMode(bot.computer.scope);
+        const ctx = computerContext(context.actor, bot.id, "rollback");
+        const computerRef =
+          bot.computer.state === "running" && bot.computer.providerRef
+            ? toComputerRef(bot.computer)
+            : await provisionComputer(deps, bot.computer.id, ctx);
+        scheduleComputerSleep(deps.jobs, bot.computer.id);
+
+        const storedSnapshotPath = resolveBotWorkspacePath(computerMode, bot.id, normalizedSnap);
+        const rawSnapshotBytes = await deps.sandbox
+          .readFile(computerRef, storedSnapshotPath, ctx, { maxBytes: 512_000 })
+          .catch(() => null);
+        if (!rawSnapshotBytes) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Snapshot pré-édition introuvable sur le bac à sable.",
+          });
+        }
+
+        const snapshotJson = JSON.parse(new TextDecoder("utf-8").decode(rawSnapshotBytes)) as {
+          path?: string;
+          createdNew?: boolean;
+          content?: string | null;
+        };
+        const targetStoredPath = resolveBotWorkspacePath(computerMode, bot.id, input.path);
+        const shouldDeleteCreated =
+          Boolean(snapshotJson.createdNew) ||
+          snapshotJson.content === null ||
+          Boolean(input.createdNew);
+
+        if (shouldDeleteCreated) {
+          for await (const _ev of deps.sandbox.execute(
+            computerRef,
+            { argv: ["rm", "-f", "--", targetStoredPath], timeoutMs: 10_000 },
+            ctx,
+          )) {
+            // Drain command completion events
+          }
+        } else {
+          const restoredContent =
+            typeof snapshotJson.content === "string" ? snapshotJson.content : "";
+          await deps.sandbox.writeFile(
+            computerRef,
+            { path: targetStoredPath, content: new TextEncoder().encode(restoredContent) },
+            ctx,
+          );
+        }
+
+        const updatedBlocks = currentBlocks.map((block) =>
+          block === diffBlock ? { ...block, rolledBack: true } : block,
+        );
+        await deps.prisma.message.update({
+          where: { id: message.id },
+          data: { blocks: updatedBlocks as never },
+        });
+        await deps.events.append({
+          workspaceId: context.actor.workspaceId,
+          threadId: bot.thread.id,
+          botId: bot.id,
+          type: "thread.message.updated",
+          runId: message.runId ?? undefined,
+          payload: { messageId: message.id, role: message.role, blocks: updatedBlocks },
+        });
+
+        return {
+          ok: true as const,
+          restored: true,
+          deletedCreated: shouldDeleteCreated,
+        };
       }),
       followUp: authed.threads.followUp.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);

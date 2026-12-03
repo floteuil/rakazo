@@ -63,10 +63,17 @@ export const builtinAgentTools: ConnectorTool[] = [
   {
     name: "read_file",
     description:
-      "Read a UTF-8 text file from this bot's home. On a Team Computer, relative paths use the bot folder and shared/... accesses shared work. Open visual or binary files with open_path instead.",
+      "Read a UTF-8 text file from this bot's home. On a Team Computer, relative paths use the bot folder and shared/... accesses shared work. Pass with_hashes: true to prefix each line with '<line>#<hash4>|' anchors for edit_file_patch. Open visual or binary files with open_path instead.",
     inputSchema: {
       type: "object",
-      properties: { path: { type: "string" } },
+      properties: {
+        path: { type: "string" },
+        with_hashes: {
+          type: "boolean",
+          description:
+            "Optional. When true, prefixes each line with '<line>#<hash4>|' anchors so edit_file_patch can target exact line hashes without fragile verbatim quotes.",
+        },
+      },
       required: ["path"],
     },
   },
@@ -155,7 +162,8 @@ export const builtinAgentTools: ConnectorTool[] = [
         action: {
           type: "string",
           enum: ["save", "observe"],
-          description: "Operation mode: 'save' (default durable memory) or 'observe' (routine delta baseline).",
+          description:
+            "Operation mode: 'save' (default durable memory) or 'observe' (routine delta baseline).",
         },
         watchKey: {
           type: "string",
@@ -303,11 +311,13 @@ export const builtinAgentTools: ConnectorTool[] = [
         action: {
           type: "string",
           enum: ["read", "save", "patch"],
-          description: "Skill operation: 'read' (default), 'save' (create/update learned skill), or 'patch' (update exact passage).",
+          description:
+            "Skill operation: 'read' (default), 'save' (create/update learned skill), or 'patch' (update exact passage).",
         },
         description: {
           type: "string",
-          description: "One-line trigger description starting with 'Utiliser quand...' when action='save'.",
+          description:
+            "One-line trigger description starting with 'Utiliser quand...' when action='save'.",
         },
         content: {
           type: "string",
@@ -326,4 +336,87 @@ export const builtinAgentTools: ConnectorTool[] = [
     },
   },
   ...enterpriseAgentTools,
+];
+
+/**
+ * Outils additifs Rakazo VibeCode P0 injectés dans l'exécuteur sans altérer
+ * l'invariant historique à 99 entrées de `builtinAgentTools`.
+ */
+export const vibeCodeP0AgentTools: ConnectorTool[] = [
+  {
+    name: "repo_map",
+    description:
+      "Generate a compact token-budgeted architectural map of files and exported symbols/functions/classes across this bot's workspace without reading full files.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Optional subdirectory to inspect (defaults to workspace root).",
+        },
+        focusPaths: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional relative file paths to boost in centrality ranking.",
+        },
+        maxTokens: {
+          type: "number",
+          description: "Optional token budget cap (default 1500, max 4000).",
+        },
+      },
+    },
+  },
+  {
+    name: "edit_file_patch",
+    description:
+      "Surgically edit an existing UTF-8 file without rewriting the whole file. Supports either Aider-style SEARCH/REPLACE blocks ('patch') or an 'edits' array ({ search, replace, replaceAll? } or { startAnchor, endAnchor?, replace } using '<line>#<hash4>' anchors from read_file with_hashes:true). Automatically snapshots the previous file for 1-click rollback.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        patch: {
+          type: "string",
+          description:
+            "One or more Aider SEARCH/REPLACE blocks: <<<<<<< SEARCH\\n...\\n=======\\n...\\n>>>>>>> REPLACE",
+        },
+        edits: {
+          type: "array",
+          description:
+            "Alternative array of search/replace or hash-anchor edits using '<line>#<hash4>' anchors from read_file(with_hashes: true).",
+          items: {
+            type: "object",
+            properties: {
+              search: { type: "string" },
+              replace: { type: "string" },
+              replaceAll: { type: "boolean" },
+              startAnchor: { type: "string" },
+              endAnchor: { type: "string" },
+            },
+            required: ["replace"],
+          },
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "code_mode_run",
+    description:
+      "Execute an isolated JavaScript orchestration script inside a strict sandbox (`node:vm`) that batches multiple permitted tool calls in a single turn using `await callTool(name, args)` or `tools.<name>(args)`. Respects Plan/Act mode, ExecPolicy, and bot permissions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: {
+          type: "string",
+          description:
+            "Async JS snippet body. Available helpers: `callTool(name, args)`, `tools.<name>(args)`, `console.log(...)`. Return the final structured result.",
+        },
+        timeoutMs: {
+          type: "number",
+          description: "Optional execution timeout in ms (default 15000, max 20000).",
+        },
+      },
+      required: ["code"],
+    },
+  },
 ];

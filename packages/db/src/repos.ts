@@ -56,6 +56,8 @@ function mapBot(
     const inf = rawInference as Record<string, unknown>;
     const mode = inf.mode === "free" ? "free" : "premium";
     const model = mode === "premium" ? normalizeOpenRouterModelId(inf.model) : undefined;
+    const executionMode =
+      inf.executionMode === "plan" ? "plan" : inf.executionMode === "act" ? "act" : undefined;
     inference = {
       mode,
       tags: Array.isArray(inf.tags)
@@ -68,6 +70,7 @@ function mapBot(
             .slice(0, 3)
         : [],
       ...(model ? { model } : {}),
+      ...(executionMode ? { executionMode } : {}),
     };
   }
 
@@ -176,16 +179,27 @@ export function createRepos(prisma: PrismaClient) {
         color = BOT_COLORS[count % BOT_COLORS.length] ?? BOT_COLORS[0];
       }
 
+      const execMode =
+        input.inference?.executionMode === "plan"
+          ? "plan"
+          : input.inference?.executionMode === "act"
+            ? "act"
+            : undefined;
       let resolvedInference: BotInferenceConfig | undefined =
         input.inference?.mode === "free"
-          ? { mode: "free", tags: input.inference.tags ?? [] }
-          : input.inference?.model
+          ? {
+              mode: "free",
+              tags: input.inference.tags ?? [],
+              ...(execMode ? { executionMode: execMode } : {}),
+            }
+          : input.inference?.model || execMode
             ? {
-                mode: input.inference.mode ?? "premium",
-                tags: input.inference.tags ?? [],
-                ...(normalizeOpenRouterModelId(input.inference.model)
-                  ? { model: normalizeOpenRouterModelId(input.inference.model) }
+                mode: input.inference?.mode ?? "premium",
+                tags: input.inference?.tags ?? [],
+                ...(normalizeOpenRouterModelId(input.inference?.model)
+                  ? { model: normalizeOpenRouterModelId(input.inference?.model) }
                   : {}),
+                ...(execMode ? { executionMode: execMode } : {}),
               }
             : input.inference;
 
@@ -353,10 +367,17 @@ export function createRepos(prisma: PrismaClient) {
             input.inference.mode === "free"
               ? undefined
               : normalizeOpenRouterModelId(input.inference.model);
+          const cleanExecMode =
+            input.inference.executionMode === "plan"
+              ? "plan"
+              : input.inference.executionMode === "act"
+                ? "act"
+                : undefined;
           nextMetadata.inference = {
             mode: input.inference.mode,
             tags: input.inference.tags ?? [],
             ...(cleanModel ? { model: cleanModel } : {}),
+            ...(cleanExecMode ? { executionMode: cleanExecMode } : {}),
           };
         }
         data.metadata = nextMetadata as any;

@@ -121,6 +121,21 @@ export const MessageBlock = z.discriminatedUnion("kind", [
     name: z.string(),
     size: z.number().int().nonnegative(),
   }),
+  z.object({
+    kind: z.literal("file_diff"),
+    path: z.string(),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+    previewLines: z.array(
+      z.object({
+        type: z.enum(["context", "add", "remove"]),
+        text: z.string(),
+      }),
+    ),
+    snapshotPath: z.string(),
+    createdNew: z.boolean().default(false),
+    rolledBack: z.boolean().optional(),
+  }),
 ]);
 export type MessageBlock = z.infer<typeof MessageBlock>;
 

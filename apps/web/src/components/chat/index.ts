@@ -4,6 +4,12 @@ export {
 } from "./ToolActivityAccordion.js";
 
 export {
+  FileDiffCard,
+  type FileDiffCardProps,
+  type DiffPreviewLine,
+} from "./FileDiffCard.js";
+
+export {
   ChoiceChipsCard,
   type ChoiceChipsCardProps,
   type ChoiceBlock,
@@ -34,4 +40,3 @@ export {
   type SandboxedArtifactModalProps,
   ZERO_NETWORK_ARTIFACT_CSP,
 } from "./SandboxedArtifactModal.js";
-

@@ -6,6 +6,8 @@ export * from "./desktop.js";
 export * from "./diagnostics.js";
 export * from "./domain.js";
 export * from "./events.js";
+export * from "./exec-policy.js";
+export * from "./file-patch.js";
 export * from "./history-sanitize.js";
 export * from "./ids.js";
 export * from "./learned-skills.js";
@@ -28,5 +30,3 @@ export * from "./sovereign-skills-catalog.js";
 export * from "./standing-rules.js";
 export * from "./tool-repair.js";
 export * from "./untrusted-envelope.js";
-
-

@@ -5,9 +5,11 @@ import type {
   BotMcpConfig,
   ComputerMode,
   ComputerStatus,
+  ExecutionMode,
   InferenceMode,
   InferenceUsageTag,
   Me,
+  MessageBlock,
   ProductEvent,
   Routine,
   SearchHit,
@@ -91,6 +93,7 @@ import {
   ArtifactFileCard,
   type ChoiceBlock,
   ChoiceChipsCard,
+  FileDiffCard,
   MentionPopover,
   MessageActionBar,
   TimestampBadge,
@@ -1588,6 +1591,17 @@ export function ShellPage() {
           onReact={handleReact}
           onRefresh={refreshActiveThread}
           onAddRoutine={addSkillRoutine}
+          onRollbackFile={async (messageId, block) => {
+            if (!active?.id) return;
+            await rpc.threads.rollbackFile({
+              botId: active.id,
+              messageId,
+              path: block.path,
+              snapshotPath: block.snapshotPath,
+              createdNew: block.createdNew,
+            });
+            await refreshActiveThread();
+          }}
           onMemorizeSkill={(text) => {
             const { sanitized, maskedCount } = sanitizeSkillPlaybookContent(text);
             const firstHeading =
@@ -1626,6 +1640,24 @@ export function ShellPage() {
           draftKey={active?.id ? `bot:${active.id}` : "default"}
           enterToSend={enterToSend}
           bots={bots}
+          executionMode={active?.inference?.executionMode === "plan" ? "plan" : "act"}
+          onToggleExecutionMode={
+            active
+              ? async (nextMode) => {
+                  const currentInference = active.inference;
+                  await rpc.bots.update({
+                    botId: active.id,
+                    inference: {
+                      mode: currentInference?.mode ?? "premium",
+                      tags: currentInference?.tags ?? [],
+                      ...(currentInference?.model ? { model: currentInference.model } : {}),
+                      executionMode: nextMode,
+                    },
+                  });
+                  await refreshBots();
+                }
+              : undefined
+          }
           running={Boolean(snapshot?.run && isActive(snapshot.run.status))}
           disabled={Boolean(recordingSkill)}
           pendingAttachments={activePendingAttachments}
@@ -2635,6 +2667,7 @@ export const Transcript = memo(function Transcript({
   onReact,
   onRefresh,
   onAddRoutine,
+  onRollbackFile,
   onMemorizeSkill,
   voiceReady,
   speakingMessageId,
@@ -2654,6 +2687,10 @@ export const Transcript = memo(function Transcript({
   onReact?: (messageId: string, reaction: "up" | "down" | null) => void;
   onRefresh: () => Promise<void>;
   onAddRoutine: (name: string, prompt: string) => void;
+  onRollbackFile?: (
+    messageId: string,
+    block: Extract<MessageBlock, { kind: "file_diff" }>,
+  ) => Promise<void>;
   onMemorizeSkill?: (text: string) => void;
   voiceReady: boolean;
   speakingMessageId: string | null;
@@ -2687,6 +2724,7 @@ export const Transcript = memo(function Transcript({
             onReact={onReact}
             onRefresh={onRefresh}
             onAddRoutine={onAddRoutine}
+            onRollbackFile={onRollbackFile}
             onMemorizeSkill={onMemorizeSkill}
             voiceReady={voiceReady}
             speaking={speakingMessageId === message.id}
@@ -2713,6 +2751,8 @@ export const Composer = memo(function Composer({
   draftKey = "default",
   enterToSend = true,
   bots = [],
+  executionMode = "act",
+  onToggleExecutionMode,
   running,
   disabled,
   pendingAttachments,
@@ -2735,6 +2775,8 @@ export const Composer = memo(function Composer({
   draftKey?: string;
   enterToSend?: boolean;
   bots?: Bot[];
+  executionMode?: ExecutionMode;
+  onToggleExecutionMode?: (mode: ExecutionMode) => Promise<void>;
   running: boolean;
   disabled?: boolean;
   pendingAttachments: PendingAttachment[];
@@ -2757,6 +2799,7 @@ export const Composer = memo(function Composer({
   const [showMention, setShowMention] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [modeSwitching, setModeSwitching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -2921,6 +2964,58 @@ export const Composer = memo(function Composer({
         </div>
       ) : null}
       <div className="relative">
+        {onToggleExecutionMode ? (
+          <div
+            data-testid="execution-mode-bar"
+            className="mb-1.5 flex items-center justify-between gap-2 px-1"
+          >
+            <div
+              role="group"
+              aria-label="Mode opératoire"
+              className="inline-flex items-center rounded-full border border-[#232327] bg-[#131315] p-0.5 text-[11.5px]"
+            >
+              <button
+                type="button"
+                data-testid="execution-mode-act"
+                disabled={disabled || modeSwitching}
+                onClick={() => {
+                  if (executionMode === "act") return;
+                  setModeSwitching(true);
+                  void onToggleExecutionMode("act").finally(() => setModeSwitching(false));
+                }}
+                className={`rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                  executionMode === "act"
+                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/35"
+                    : "text-[#85858A] hover:text-[#DFDFE2]"
+                }`}
+              >
+                ⚡ Act
+              </button>
+              <button
+                type="button"
+                data-testid="execution-mode-plan"
+                disabled={disabled || modeSwitching}
+                onClick={() => {
+                  if (executionMode === "plan") return;
+                  setModeSwitching(true);
+                  void onToggleExecutionMode("plan").finally(() => setModeSwitching(false));
+                }}
+                className={`rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                  executionMode === "plan"
+                    ? "bg-amber-500/15 text-amber-300 border border-amber-500/35"
+                    : "text-[#85858A] hover:text-[#DFDFE2]"
+                }`}
+              >
+                🛡️ Plan
+              </button>
+            </div>
+            <span className="hidden sm:inline truncate text-[11.5px] text-[#78787E]">
+              {executionMode === "plan"
+                ? "Lecture seule stricte — aucune modification autorisée"
+                : "Exécution — patchs chirurgicaux & rollback 1-clic actifs"}
+            </span>
+          </div>
+        ) : null}
         {showMention && bots && bots.length > 0 ? (
           <MentionPopover
             query={mentionQuery}
@@ -3159,6 +3254,7 @@ export const MessageView = memo(function MessageView({
   onOpenBot,
   onRefresh,
   onAddRoutine,
+  onRollbackFile,
   onMemorizeSkill,
   onSelectChoice,
   onReact,
@@ -3173,6 +3269,10 @@ export const MessageView = memo(function MessageView({
   onOpenBot: (botId: string) => void;
   onRefresh: () => Promise<void>;
   onAddRoutine: (name: string, prompt: string) => void;
+  onRollbackFile?: (
+    messageId: string,
+    block: Extract<MessageBlock, { kind: "file_diff" }>,
+  ) => Promise<void>;
   onMemorizeSkill?: (text: string) => void;
   onSelectChoice?: (text: string) => void | Promise<void>;
   onReact?: (messageId: string, reaction: "up" | "down" | null) => void;
@@ -3354,6 +3454,25 @@ export const MessageView = memo(function MessageView({
                 onDownload={() =>
                   void openArtifact(botId, block.artifactId, block.name, block.mimeType)
                 }
+              />
+            </div>
+          );
+        }
+        if (block.kind === "file_diff") {
+          return (
+            <div
+              key={i}
+              className="flex w-full max-w-[98%] sm:max-w-[88%] md:max-w-[78%] lg:max-w-[74%] justify-start"
+            >
+              <FileDiffCard
+                path={block.path}
+                additions={block.additions}
+                deletions={block.deletions}
+                previewLines={block.previewLines}
+                snapshotPath={block.snapshotPath}
+                createdNew={block.createdNew}
+                rolledBack={block.rolledBack}
+                onRollback={onRollbackFile ? () => onRollbackFile(message.id, block) : undefined}
               />
             </div>
           );
@@ -4674,6 +4793,7 @@ function BotSettings({
               },
               inference: {
                 mode: inferenceMode,
+                executionMode: bot.inference?.executionMode ?? "act",
                 tags: usageTags,
                 ...(inferenceMode === "premium" && cleanSlug ? { model: cleanSlug } : {}),
               },

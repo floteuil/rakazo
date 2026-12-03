@@ -16,14 +16,19 @@ import type {
 import { historyCompactJob, routineWakeupJob, runContinueJob } from "@rakazo/adapter-kit";
 import type { MessageBlock, RunStatus } from "@rakazo/contracts";
 import {
+  applySurgicalPatch,
   ATTACHMENT_MAX_BYTES,
   type BotInferenceConfig,
   type BotMcpConfig,
   buildRoutineChecklistNudgeFr,
   buildRoutineRunTrackBannerFr,
+  computeCompactLineDiff,
   DECLINED_BY_PERSON_FR,
   enforceMemoryBudget,
+  evaluateToolExecutionPolicy,
+  type ExecutionMode,
   extractRoutineParts,
+  formatContentWithLineHashes,
   formatLearnedSkillsIndexPrompt,
   getConnectorForTool,
   HANDLED_BY_PERSON_FR,
@@ -37,10 +42,13 @@ import {
   maskSensitiveData,
   normalizeOpenRouterModelId,
   OUTCOME_UNKNOWN_FR,
+  parseSearchReplaceBlocks,
   type QuietHoursPolicy,
+  resolveBotExecutionMode,
   resolveToolApprovalStatus,
   SOVEREIGN_SKILLS_CATALOG,
   type StandingRule,
+  type SurgicalPatchEdit,
   validateMemorySaveSafety,
 } from "@rakazo/contracts";
 import {
@@ -66,7 +74,7 @@ import {
   recordPromptExecutionLogAsync,
   type ThreadEvents,
 } from "@rakazo/db";
-import { builtinAgentTools } from "./builtin-tools.js";
+import { builtinAgentTools, vibeCodeP0AgentTools } from "./builtin-tools.js";
 import { archiveSpawnedBot, spawnBot } from "./child-bots.js";
 import {
   collectLogIds,
@@ -93,8 +101,10 @@ import {
   resolveBotWorkspacePath,
   teamBotWorkspaceDirectory,
 } from "./computer-support.js";
+import { executeSandboxedCodeMode } from "./code-mode.js";
 import { observationToolResult, parseComputerActions } from "./computer-tools.js";
 import { recordDiagnosticIncident } from "./flight-recorder.js";
+import { buildWorkspaceRepoMap } from "./repo-map.js";
 import { checkpointAndRecordComputerWorkspace } from "./computer-workspace.js";
 import {
   loadBotLearnedSkillsDocument,
@@ -149,6 +159,7 @@ const READ_ONLY_AGENT_TOOLS = new Set([
   "computer_observe",
   "list_files",
   "read_file",
+  "repo_map",
   "request_takeover",
   "run_subagent",
   "web_search",
@@ -196,6 +207,14 @@ export function isReadOnlyAgentToolCall(name: string, args?: Record<string, unkn
   if (READ_ONLY_AGENT_TOOLS.has(name)) return true;
   return READ_ONLY_ANTIGRAVITY_PATTERN.test(name);
 }
+export function isPlanModeToolAllowed(toolName: string): boolean {
+  if (toolName === "shell" || toolName === "code_mode_run") {
+    // Exécutables en mode Plan sous contrôle strict d'ExecPolicy (commandes shell en lecture seule & VM filtrée)
+    return true;
+  }
+  return isReadOnlyAgentToolCall(toolName);
+}
+
 const MAX_MODEL_FILE_BYTES = 250_000;
 const GRAPHICAL_AGENT_TOOLS = new Set([
   "computer_observe",
@@ -247,6 +266,8 @@ export function extractBotInferenceConfig(bot: unknown): BotInferenceConfig | un
   const cfg = candidate as Record<string, unknown>;
   const rawMode = cfg.mode;
   const mode: InferenceMode = rawMode === "free" ? "free" : "premium";
+  const executionMode: ExecutionMode | undefined =
+    cfg.executionMode === "plan" ? "plan" : cfg.executionMode === "act" ? "act" : undefined;
   const tags: InferenceUsageTag[] = Array.isArray(cfg.tags)
     ? cfg.tags.filter(
         (t): t is InferenceUsageTag =>
@@ -258,10 +279,17 @@ export function extractBotInferenceConfig(bot: unknown): BotInferenceConfig | un
 
   return {
     mode,
+    ...(executionMode ? { executionMode } : {}),
     tags,
     ...(model ? { model } : {}),
   };
 }
+
+const BUILTIN_SYSTEM_PLATFORM_FALLBACK: Readonly<Record<string, string>> = {
+  repo_map: "read_file",
+  edit_file_patch: "write_file",
+  code_mode_run: "list_files",
+};
 
 export function isToolPermitted(toolName: string, mcpConfig?: BotMcpConfig | null): boolean {
   if (toolName.toLowerCase().includes("stripe")) {
@@ -287,6 +315,12 @@ export function isToolPermitted(toolName: string, mcpConfig?: BotMcpConfig | nul
     }
   }
 
+  // Fallback mapping for built-in VibeCode tools onto Sovereign system_platform toggles
+  const fallbackTool = BUILTIN_SYSTEM_PLATFORM_FALLBACK[toolName];
+  if (fallbackTool) {
+    return isToolPermitted(fallbackTool, mcpConfig);
+  }
+
   // 2. Connector toggle takes second priority
   const connector = getConnectorForTool(toolName);
   if (connector && mcpConfig.connectors) {
@@ -308,13 +342,19 @@ export function filterToolsForBot(
   allTools: ConnectorTool[],
   mcpConfig?: BotMcpConfig | null,
   isGraphical = true,
+  executionMode: ExecutionMode = "act",
 ): ConnectorTool[] {
   let tools = allTools;
   if (!isGraphical) {
     tools = tools.filter((tool) => !GRAPHICAL_AGENT_TOOLS.has(tool.name));
   }
-  if (!mcpConfig) return tools;
-  return tools.filter((tool) => isToolPermitted(tool.name, mcpConfig));
+  if (mcpConfig) {
+    tools = tools.filter((tool) => isToolPermitted(tool.name, mcpConfig));
+  }
+  if (executionMode === "plan") {
+    tools = tools.filter((tool) => isPlanModeToolAllowed(tool.name));
+  }
+  return tools;
 }
 
 export interface SkillItemLike {
@@ -798,16 +838,18 @@ export function createRunExecutor(deps: ExecutorDeps) {
         const graphical =
           computer.kind !== "desktop" && deps.sandbox.describe().capabilities.graphical;
         const builtins = graphical
-          ? builtinAgentTools
-          : builtinAgentTools.filter((tool) => !GRAPHICAL_AGENT_TOOLS.has(tool.name));
+          ? [...builtinAgentTools, ...vibeCodeP0AgentTools]
+          : [
+              ...builtinAgentTools.filter((tool) => !GRAPHICAL_AGENT_TOOLS.has(tool.name)),
+              ...vibeCodeP0AgentTools,
+            ];
         const allDiscovered = [
           ...builtins,
-          ...discovered.filter(
-            (tool) => !builtinAgentTools.some((builtin) => builtin.name === tool.name),
-          ),
+          ...discovered.filter((tool) => !builtins.some((builtin) => builtin.name === tool.name)),
         ];
         const mcpConfig = extractBotMcpConfig(bot);
-        const tools = filterToolsForBot(allDiscovered, mcpConfig, graphical);
+        const executionMode = resolveBotExecutionMode(botInference);
+        const tools = filterToolsForBot(allDiscovered, mcpConfig, graphical, executionMode);
         const computerInstruction = graphical
           ? "You have a persistent computer. Use computer_observe and computer_act for its visible desktop, including browsers and installed applications. Use open_path and launch_app to open graphical files, URLs, and applications. Use the file tools and shell for precise filesystem and terminal work. On a Team Computer you have your own screen; other Team bots may run at the same time on theirs. Another user may interact with your screen while you run, so re-observe when it may have changed."
           : "You have a persistent sandbox filesystem and shell. This backend does not provide model-visible graphical control, so use the file tools and shell.";
@@ -866,6 +908,21 @@ export function createRunExecutor(deps: ExecutorDeps) {
           if (!isToolPermitted(name, mcpConfig)) {
             return {
               error: `Tool '${name}' is not permitted for this bot. Execution was blocked by security policy.`,
+            };
+          }
+          const policyDecision = evaluateToolExecutionPolicy(
+            name,
+            args,
+            executionMode,
+            isReadOnlyAgentToolCall,
+          );
+          if (policyDecision.decision === "deny") {
+            return {
+              error:
+                policyDecision.reasonFr ??
+                `Exécution de '${name}' bloquée par ExecPolicy (${policyDecision.matchedRule ?? executionMode}).`,
+              blockedByPolicy: policyDecision.matchedRule ?? executionMode,
+              mode: executionMode,
             };
           }
           const lowerToolName = name.toLowerCase();
@@ -971,6 +1028,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
           }
           if (name === "read_file") {
             const filePath = String(args.path ?? "");
+            const withHashes = args.with_hashes === true || args.withHashes === true;
             const storedPath = resolveBotWorkspacePath(computerMode, bot.id, filePath);
             let bytes: Uint8Array;
             try {
@@ -994,9 +1052,11 @@ export function createRunExecutor(deps: ExecutorDeps) {
               };
             }
             try {
+              const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
               return {
                 path: filePath,
-                content: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+                content: withHashes ? formatContentWithLineHashes(decoded) : decoded,
+                ...(withHashes ? { hashedLines: true } : {}),
               };
             } catch {
               return {
@@ -1005,18 +1065,197 @@ export function createRunExecutor(deps: ExecutorDeps) {
               };
             }
           }
-          if (name === "write_file") {
-            const filePath = String(args.path ?? "notes/result.txt");
-            const content = String(args.content ?? "");
+          if (name === "repo_map") {
+            const requestedRoot = typeof args.path === "string" ? args.path : "";
+            const focusPaths = Array.isArray(args.focusPaths)
+              ? args.focusPaths.filter((p): p is string => typeof p === "string")
+              : undefined;
+            const maxTokens =
+              typeof args.maxTokens === "number" && Number.isFinite(args.maxTokens)
+                ? args.maxTokens
+                : 1500;
+            return buildWorkspaceRepoMap({
+              rootPath: requestedRoot,
+              focusPaths,
+              maxTokens,
+              listFiles: async (relPath) => {
+                const entries = await deps.sandbox.listFiles(
+                  computer,
+                  resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                  context,
+                );
+                return entries.map((entry) => ({
+                  ...entry,
+                  path: displayBotWorkspacePath(computerMode, bot.id, relPath, entry.path),
+                }));
+              },
+              readFile: async (relPath) => {
+                try {
+                  const bytes = await deps.sandbox.readFile(
+                    computer,
+                    resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                    context,
+                    { maxBytes: 40_000 },
+                  );
+                  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+                } catch {
+                  return null;
+                }
+              },
+            });
+          }
+          const writeAndPublishSnapshot = async (
+            filePath: string,
+            nextContent: string,
+            previousContent: string | null,
+            extraMeta?: Record<string, unknown>,
+          ) => {
+            const resolvedPath = resolveBotWorkspacePath(computerMode, bot.id, filePath);
+            const normalizedRel = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+            const isInternalWorkspaceFile =
+              normalizedRel.startsWith(".rakazo/") || normalizedRel.startsWith("tmp/");
+
+            let snapshotPath: string | undefined;
+            const createdNew = previousContent === null;
+            const oldText = previousContent ?? "";
+            const diff = computeCompactLineDiff(oldText, nextContent, 40);
+
+            if (!isInternalWorkspaceFile) {
+              const suffix = Math.random().toString(36).slice(2, 8);
+              snapshotPath = `.rakazo/snapshots/${runId}/${Date.now()}-${suffix}.json`;
+              const snapshotPayload = JSON.stringify({
+                path: filePath,
+                resolvedPath,
+                createdNew,
+                content: previousContent,
+                createdAt: new Date().toISOString(),
+              });
+              await deps.sandbox.writeFile(
+                computer,
+                {
+                  path: resolveBotWorkspacePath(computerMode, bot.id, snapshotPath),
+                  content: new TextEncoder().encode(snapshotPayload),
+                },
+                context,
+              );
+            }
+
             await deps.sandbox.writeFile(
               computer,
               {
-                path: resolveBotWorkspacePath(computerMode, bot.id, filePath),
-                content: new TextEncoder().encode(content),
+                path: resolvedPath,
+                content: new TextEncoder().encode(nextContent),
               },
               context,
             );
-            return finish({ ok: true, path: filePath });
+
+            if (
+              !isInternalWorkspaceFile &&
+              snapshotPath &&
+              (diff.additions > 0 || diff.deletions > 0 || createdNew)
+            ) {
+              await publishMessage(deps, run, "bot", [
+                {
+                  kind: "file_diff",
+                  path: filePath,
+                  additions: diff.additions,
+                  deletions: diff.deletions,
+                  previewLines: diff.previewLines,
+                  snapshotPath,
+                  createdNew,
+                },
+              ]).catch((err) => {
+                console.error("file_diff publish failed", err);
+              });
+            }
+
+            return finish({
+              ok: true,
+              path: filePath,
+              ...(snapshotPath ? { snapshotPath } : {}),
+              diff: { additions: diff.additions, deletions: diff.deletions },
+              ...extraMeta,
+            });
+          };
+          if (name === "write_file") {
+            const filePath = String(args.path ?? "notes/result.txt");
+            const content = String(args.content ?? "");
+            let previousContent: string | null = null;
+            try {
+              const oldBytes = await deps.sandbox.readFile(
+                computer,
+                resolveBotWorkspacePath(computerMode, bot.id, filePath),
+                context,
+                { maxBytes: MAX_MODEL_FILE_BYTES },
+              );
+              previousContent = new TextDecoder("utf-8", { fatal: true }).decode(oldBytes);
+            } catch {
+              previousContent = null;
+            }
+            return writeAndPublishSnapshot(filePath, content, previousContent);
+          }
+          if (name === "edit_file_patch") {
+            const filePath = String(args.path ?? "").trim();
+            if (!filePath) {
+              return finish({ error: "Paramètre 'path' requis pour edit_file_patch." });
+            }
+            let previousContent: string;
+            try {
+              const oldBytes = await deps.sandbox.readFile(
+                computer,
+                resolveBotWorkspacePath(computerMode, bot.id, filePath),
+                context,
+                { maxBytes: MAX_MODEL_FILE_BYTES },
+              );
+              previousContent = new TextDecoder("utf-8", { fatal: true }).decode(oldBytes);
+            } catch {
+              return finish({
+                error: `Fichier introuvable ou non UTF-8 pour edit_file_patch : ${filePath}`,
+                path: filePath,
+              });
+            }
+
+            let parsedEdits: SurgicalPatchEdit[] = [];
+            try {
+              if (typeof args.patch === "string" && args.patch.trim()) {
+                parsedEdits = parseSearchReplaceBlocks(args.patch);
+              } else if (Array.isArray(args.edits)) {
+                parsedEdits = args.edits as SurgicalPatchEdit[];
+              }
+            } catch (err) {
+              return finish({
+                error: err instanceof Error ? err.message : String(err),
+                path: filePath,
+              });
+            }
+
+            const patched = applySurgicalPatch(previousContent, parsedEdits);
+            if (!patched.ok) {
+              return finish({ error: patched.error, path: filePath });
+            }
+
+            return writeAndPublishSnapshot(filePath, patched.updatedContent, previousContent, {
+              appliedCount: patched.appliedCount,
+              strategies: patched.strategies,
+            });
+          }
+          if (name === "code_mode_run") {
+            const code = String(args.code ?? "");
+            const timeoutMs =
+              typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)
+                ? args.timeoutMs
+                : 15_000;
+            let cmSeq = 0;
+            const cmResult = await executeSandboxedCodeMode({
+              code,
+              timeoutMs,
+              tools,
+              invokeTool: (innerToolName, innerArgs) => {
+                cmSeq += 1;
+                return applyTool(innerToolName, innerArgs, `${executionId}:cm:${cmSeq}`);
+              },
+            });
+            return finish(cmResult);
           }
           if (name === "attach_file") {
             const filePath = String(args.path ?? "");
@@ -1756,6 +1995,9 @@ export function createRunExecutor(deps: ExecutorDeps) {
                 "archive_bot safely archives a bot this bot created, and only that bot. Use it when the user asks to remove that bot or when it is finished and unused. The user can restore it or permanently delete it later. confirm_name must exactly match its name.",
                 "Never print API keys, access tokens, or secret values. Prefer tools over claiming you already did the work.",
                 // BLOC B: Bot Persona & Durable Context
+                executionMode === "plan"
+                  ? "MODE OPÉRATOIRE ACTIF : PLAN (LECTURE SEULE STRICTE). Tu dois analyser, explorer avec repo_map/read_file/list_files/web_search et proposer un plan architectural détaillé SANS modifier aucun fichier, base, workflow ou service externe. Toute écriture est techniquement bloquée tant que l'utilisateur n'a pas activé le mode Act."
+                  : "MODE OPÉRATOIRE ACTIF : ACT (EXÉCUTION). Privilégie repo_map puis read_file(with_hashes: true) et edit_file_patch pour les modifications chirurgicales (avec snapshot & rollback auto) et code_mode_run pour orchestrer plusieurs lectures/transformations en un seul tour.",
                 runIdentityInstruction(bot, run.trigger ?? "user"),
                 `${computerInstruction} Use remember for durable facts. Use request_takeover when the user must provide protected input or human judgment. Use destination_write only for connected destination records.`,
                 workspaceInstruction,
