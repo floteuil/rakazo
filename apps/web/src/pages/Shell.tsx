@@ -6,6 +6,7 @@ import type {
   ComputerMode,
   ComputerStatus,
   ExecutionMode,
+  InboundWebhookMetadata,
   InferenceMode,
   InferenceUsageTag,
   Me,
@@ -30,6 +31,7 @@ import {
   ATTACHMENT_MAX_COUNT,
   buildBlueprintMcpConfig,
   buildInterAgentRelayBriefFr,
+  extractBotInboundWebhookMetadata,
   extractBotPermissionRules,
   getBlueprintSkillIds,
   MAX_ACTIVE_SKILLS_PER_BOT,
@@ -102,6 +104,7 @@ import {
   FileDiffCard,
   MentionPopover,
   MessageActionBar,
+  PromptArenaModal,
   SlashRecipePopover,
   TimestampBadge,
   ToolActivityAccordion,
@@ -4374,6 +4377,7 @@ function CreateBotForm({
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
   const [isCompilerOpen, setIsCompilerOpen] = useState(false);
+  const [isArenaOpen, setIsArenaOpen] = useState(false);
   const [computerMode, setComputerMode] = useState<ComputerMode>("team");
   const [availableSkills, setAvailableSkills] = useState<SkillSummary[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
@@ -4557,16 +4561,27 @@ function CreateBotForm({
           <span className="text-[14px] text-[#85858A]">
             Instructions personnalisées / Prompt système
           </span>
-          <button
-            type="button"
-            data-testid="rendre-pro-btn"
-            onClick={() => setIsCompilerOpen(true)}
-            disabled={!instructions.trim()}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-400 hover:bg-indigo-600/30 disabled:opacity-40"
-          >
-            <Sparkles size={13} />
-            Rendre professionnelles
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="open-prompt-arena-btn"
+              onClick={() => setIsArenaOpen(true)}
+              disabled={!instructions.trim()}
+              className="flex min-h-[40px] items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+            >
+              🏆 Arena A/B
+            </button>
+            <button
+              type="button"
+              data-testid="rendre-pro-btn"
+              onClick={() => setIsCompilerOpen(true)}
+              disabled={!instructions.trim()}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-400 hover:bg-indigo-600/30 disabled:opacity-40"
+            >
+              <Sparkles size={13} />
+              Rendre professionnelles
+            </button>
+          </div>
         </div>
         <textarea
           value={instructions}
@@ -4656,6 +4671,17 @@ function CreateBotForm({
           setIsCompilerOpen(false);
         }}
       />
+      <PromptArenaModal
+        isOpen={isArenaOpen}
+        initialSystemPrompt={instructions}
+        botName={name}
+        onRunArena={(arenaInput) => rpc.prompts.arena(arenaInput)}
+        onApplyPrompt={(nextPrompt) => {
+          setInstructions(nextPrompt);
+          setIsArenaOpen(false);
+        }}
+        onClose={() => setIsArenaOpen(false)}
+      />
     </div>
   );
 }
@@ -4687,6 +4713,7 @@ function BotSettings({
   const [description, setDescription] = useState(bot.description);
   const [instructions, setInstructions] = useState(bot.instructions || bot.description || "");
   const [isCompilerOpen, setIsCompilerOpen] = useState(false);
+  const [isArenaOpen, setIsArenaOpen] = useState(false);
   const [computerMode, setComputerMode] = useState(bot.computerMode);
   const [autoSpeak, setAutoSpeak] = useState(bot.autoSpeak);
   const [voiceId, setVoiceId] = useState(bot.voiceId ?? "");
@@ -4716,6 +4743,11 @@ function BotSettings({
   );
   const [memoryDecisions, setMemoryDecisions] = useState<MemoryDecisionEntry[]>([]);
   const [decisionsLoading, setDecisionsLoading] = useState(false);
+  const [webhookConfig, setWebhookConfig] = useState<InboundWebhookMetadata>(() =>
+    extractBotInboundWebhookMetadata(
+      (bot.metadata as Record<string, unknown> | undefined) ?? undefined,
+    ),
+  );
 
   const refreshMemoryDecisions = useCallback(async () => {
     setDecisionsLoading(true);
@@ -4794,16 +4826,27 @@ function BotSettings({
           <span className="text-[14px] text-[#85858A]">
             Instructions personnalisées / Prompt système
           </span>
-          <button
-            type="button"
-            data-testid="rendre-pro-btn"
-            onClick={() => setIsCompilerOpen(true)}
-            disabled={!instructions.trim()}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-400 hover:bg-indigo-600/30 disabled:opacity-40"
-          >
-            <Sparkles size={13} />
-            Rendre professionnelles
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="open-prompt-arena-btn"
+              onClick={() => setIsArenaOpen(true)}
+              disabled={!instructions.trim()}
+              className="flex min-h-[40px] items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+            >
+              🏆 Arena A/B
+            </button>
+            <button
+              type="button"
+              data-testid="rendre-pro-btn"
+              onClick={() => setIsCompilerOpen(true)}
+              disabled={!instructions.trim()}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-lg bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-400 hover:bg-indigo-600/30 disabled:opacity-40"
+            >
+              <Sparkles size={13} />
+              Rendre professionnelles
+            </button>
+          </div>
         </div>
         <textarea
           value={instructions}
@@ -4849,6 +4892,8 @@ function BotSettings({
         rules={permissionRules}
         decisions={memoryDecisions}
         decisionsLoading={decisionsLoading}
+        webhookConfig={webhookConfig}
+        webhookTriggerPath={`/api/webhooks/trigger/${bot.id}`}
         onAddRule={async (ruleInput) => {
           const res = await rpc.bots.addPermissionRule({
             botId: bot.id,
@@ -4864,6 +4909,14 @@ function BotSettings({
           setPermissionRules(res.rules);
         }}
         onRefreshDecisions={refreshMemoryDecisions}
+        onConfigureWebhook={async (whInput) => {
+          const res = await rpc.bots.configureWebhook({
+            botId: bot.id,
+            ...whInput,
+          });
+          setWebhookConfig(res.config);
+          return { newSecret: res.newSecret };
+        }}
       />
 
       {error ? <p className="mt-2 text-[13px] text-[#E65707]">{error}</p> : null}
@@ -4905,6 +4958,7 @@ function BotSettings({
                 ...(bot.metadata || {}),
                 mcp: mcpConfig,
                 permissionRules,
+                inboundWebhook: webhookConfig,
               },
               inference: {
                 mode: inferenceMode,
@@ -4952,6 +5006,17 @@ function BotSettings({
           setInstructions(compiled);
           setIsCompilerOpen(false);
         }}
+      />
+      <PromptArenaModal
+        isOpen={isArenaOpen}
+        initialSystemPrompt={instructions}
+        botName={name}
+        onRunArena={(arenaInput) => rpc.prompts.arena(arenaInput)}
+        onApplyPrompt={(nextPrompt) => {
+          setInstructions(nextPrompt);
+          setIsArenaOpen(false);
+        }}
+        onClose={() => setIsArenaOpen(false)}
       />
     </div>
   );

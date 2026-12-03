@@ -13,6 +13,10 @@ Rakazo is in beta. Learn more at [rakazo.com](https://rakazo.com).
 
 ## Features
 
+- **Rakazo VibeCode P3 — Signed Inbound HMAC Webhooks & A/B « Prompt Arena »**:
+  - **Signed Inbound Webhooks (`POST /api/webhooks/trigger/:botId`)**: Triggers persistent bots directly from **n8n**, **Windmill**, **GitHub Actions**, or **WordPress** without exposing session cookies. Enforces `X-Rakazo-Signature: t=<unix>,v1=<hex64>` verified via `timingSafeEqual`, 300s anti-replay window, 32 KB payload cap, per-bot rate limiting, `EncryptedSecretStore` AES-256-GCM secret storage (`bots.getWebhookStatus`, `bots.configureWebhook`), and `<untrusted_tool_result>` tag neutralization.
+  - **Prompt Arena A/B Benchmark (`prompts.arena`, `PromptArenaModal`)**: Parallel side-by-side comparison across 2–3 system prompt variants or inference tracks (`omniroute_free` `$0.0000` default vs `openrouter`), reporting latency, token consumption, deterministic structural/actionability/conciseness scores (0 LLM tokens), automatic secret masking, and 1-click adoption in bot creation and settings.
+  - See [docs/VIBECODE_P3_ARCHITECTURE.md](./docs/VIBECODE_P3_ARCHITECTURE.md) and the full [Documentation Hub](./docs/README.md).
 - **Rakazo VibeCode P2 — `/slash` YAML Recipes, `AGENTS.md` Discovery & ACP/A2A Interop**:
   - **1-Tap `/slash` Recipes & Safe YAML Parser (`workflow-recipes.ts`, `SlashRecipePopover`)**: Built-in `/plan-arch`, `/review-diff`, `/fix-chirurgical`, `/audit-seo`, and `/cr-reunion` commands plus custom workspace `.rakazo/recipes/*.yaml` via `bots.listRecipes`, featuring guided variable forms and automatic `Plan`/`Act` mode switching.
   - **Hierarchical `AGENTS.md` / `.rakazorules` Discovery (`instruction-discovery.ts`)**: Bounded (`8 KB`), `.rakazoignore`-aware, secret-redacted workspace instruction discovery injected into Block B (`<workspace_instructions>`) plus on-demand `discover_instructions` tool.
@@ -150,6 +154,11 @@ pnpm test:canary       # live OpenRouter / E2B / Box canaries
 COMPUTER_E2E_MODEL=<vision-capable-openrouter-model-id> pnpm test:computer
 ```
 
+- [**Documentation Hub (Complete Index)**](./docs/README.md)
+- [VibeCode P3 Architecture (Signed Webhooks & Prompt Arena)](./docs/VIBECODE_P3_ARCHITECTURE.md)
+- [VibeCode P2 Architecture (`/slash` Recipes, `AGENTS.md` & ACP/A2A)](./docs/VIBECODE_P2_ARCHITECTURE.md)
+- [VibeCode P1 Architecture (`ToolInspectionManager`, `.rakazoignore` & Audit)](./docs/VIBECODE_P1_ARCHITECTURE.md)
+- [VibeCode P0 Architecture (`Plan/Act`, `edit_file_patch` & `CodeMode`)](./docs/VIBECODE_P0_ARCHITECTURE.md)
 - [Testing & Anti-Runaway Certification Suite](./docs/TESTING_AND_ANTI_RUNAWAY_CERTIFICATION.md)
 - [n8n-io/nod Architectural & Security Innovations](./docs/NOD_ARCHITECTURE_INNOVATIONS.md)
 - [Architecture Master Blueprint](./RAKAZO_MASTER_BLUEPRINT_CURRENT.md)

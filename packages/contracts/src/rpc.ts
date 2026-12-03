@@ -18,6 +18,7 @@ import {
   CreateSkillInput,
   DeleteSkillInput,
   DeploymentSettingsSchema,
+  ExecutionModeSchema,
   ExportManifestSchema,
   GetBotSkillsInput,
   GetSkillInput,
@@ -50,7 +51,9 @@ import {
   AcpExternalInvokeRequestSchema,
   AcpExternalInvokeResultSchema,
 } from "./acp-protocol.js";
+import { InboundWebhookMetadataSchema } from "./inbound-webhooks.js";
 import { MemoryDecisionEntrySchema } from "./memory-decisions.js";
+import { PromptArenaRunInputSchema, PromptArenaRunOutputSchema } from "./prompt-arena.js";
 import { WorkflowRecipeSchema } from "./workflow-recipes.js";
 import {
   PermissionEffectSchema,
@@ -182,6 +185,26 @@ export const appContract = {
     listRecipes: oc
       .input(z.object({ botId: Id }))
       .output(z.object({ recipes: z.array(WorkflowRecipeSchema) })),
+    getWebhookStatus: oc
+      .input(botId)
+      .output(z.object({ config: InboundWebhookMetadataSchema, triggerPath: z.string() })),
+    configureWebhook: oc
+      .input(
+        z.object({
+          botId: Id,
+          enabled: z.boolean(),
+          rotateSecret: z.boolean().default(false),
+          defaultMode: ExecutionModeSchema.optional(),
+          allowedSources: z.array(z.string().trim().min(1).max(60)).max(12).optional(),
+        }),
+      )
+      .output(
+        z.object({
+          config: InboundWebhookMetadataSchema,
+          triggerPath: z.string(),
+          newSecret: z.string().optional(),
+        }),
+      ),
   },
   threads: {
     get: oc.input(z.object({ botId: Id })).output(ThreadSnapshotSchema),
@@ -455,6 +478,7 @@ export const appContract = {
   },
   prompts: {
     compile: oc.input(PromptCompileInputSchema).output(PromptCompileOutputSchema),
+    arena: oc.input(PromptArenaRunInputSchema).output(PromptArenaRunOutputSchema),
   },
   a2a: {
     agentCard: oc.output(A2AAgentCardSchema),

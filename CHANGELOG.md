@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Rakazo VibeCode P3 (Signed Inbound HMAC Webhooks, Prompt Arena A/B & Documentation Hub)**:
+  - **Signed Inbound Webhooks (`POST /api/webhooks/trigger/:botId`, `inbound-webhooks.ts`)**: Cryptographically authenticated external agent triggers for n8n, Windmill, and GitHub using `X-Rakazo-Signature: t=<unix>,v1=<hmac_sha256>` verified in constant time with a 300s anti-replay window, 32 KB payload limit, per-bot rate limiting, AES-256-GCM encrypted secrets via `EncryptedSecretStore`, `<untrusted_tool_result>` tag neutralization, `bots.getWebhookStatus` / `bots.configureWebhook` RPCs, and a collapsible HMAC configuration panel in `BotGovernancePanels`.
+  - **Prompt Arena A/B Benchmark (`prompts.arena`, `executePromptArena`, `PromptArenaModal`)**: Parallel A/B prompt & track benchmark comparing candidate prompts across OmniRoute Free (`$0.00`) and OpenRouter on latency, token usage, deterministic 0-token structural quality score (`scoreArenaResponse`), secret redaction, and 1-click adoption during bot creation and editing.
+  - **Optimal Documentation Hub (`docs/README.md` & `docs/VIBECODE_P3_ARCHITECTURE.md`)**: Centralized repository index covering Quick Start, Environment Variables, VibeCode P0–P3 architectures, Dual-Track Inference, 19 MCPs / 3,538 Skills, Cybersecurity Perimeter, and Diagnostics.
 - **Rakazo VibeCode P2 (`/slash` YAML Recipes, Hierarchical `AGENTS.md` Discovery & ACP/A2A Gateway)**:
   - **1-Tap `/slash` Workflow Recipes (`workflow-recipes.ts`)**: 5 built-in workflows (`/plan-arch`, `/review-diff`, `/fix-chirurgical`, `/audit-seo`, `/cr-reunion`) plus custom `.rakazo/recipes/*.yaml` support via safe YAML parser, `bots.listRecipes`, and responsive `SlashRecipePopover` composer integration with automatic `Plan`/`Act` switching.
   - **Hierarchical `AGENTS.md` / `.rakazorules` (`instruction-discovery.ts`)**: Automatic bounded discovery (`8 KB` max) respecting `.rakazoignore` & secret masking in Block B + `discover_instructions` tool.

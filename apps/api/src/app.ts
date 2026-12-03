@@ -1,6 +1,11 @@
 import { rm } from "node:fs/promises";
 import { RPCHandler } from "@orpc/server/fetch";
-import type { JobPublisher, RealtimeFanout, SandboxProvider } from "@rakazo/adapter-kit";
+import {
+  type JobPublisher,
+  type RealtimeFanout,
+  runContinueJob,
+  type SandboxProvider,
+} from "@rakazo/adapter-kit";
 import {
   collectDeploymentSecretValues,
   type ComposioProvider,
@@ -25,6 +30,7 @@ import {
   pushTokenPath,
   recordDiagnosticIncident,
   ScriptedAgentRuntime,
+  verifyInboundWebhookSignature,
 } from "@rakazo/adapters";
 import {
   blockedAuthPaths,
@@ -37,6 +43,12 @@ import {
   isSensitiveAuthMutation,
   maskIpForAudit,
 } from "@rakazo/auth";
+import {
+  buildInboundWebhookPrompt,
+  extractBotInboundWebhookMetadata,
+  InboundWebhookPayloadSchema,
+  WEBHOOK_MAX_BODY_BYTES,
+} from "@rakazo/contracts";
 import { createDb, createThreadEvents, type PrismaClient, requireMembership } from "@rakazo/db";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { Hono } from "hono";
@@ -376,6 +388,95 @@ export async function createApp(
     const session = await auth.api.getSession({ headers: sessionHeaders(c.req.raw) });
     if (!session?.user) return null;
     return requireMembership(prisma, session.user.id).catch(() => null);
+  });
+
+  const webhookRateWindow = new Map<string, number[]>();
+  app.post("/api/webhooks/trigger/:botId", async (c) => {
+    const botId = c.req.param("botId");
+    const rawBody = await c.req.text();
+    if (Buffer.byteLength(rawBody, "utf8") > WEBHOOK_MAX_BODY_BYTES) {
+      return c.json({ error: "Payload webhook trop volumineux (max 32 Ko)." }, 413);
+    }
+
+    const bot = await prisma.bot.findFirst({
+      where: { id: botId, archivedAt: null },
+      include: { thread: true },
+    });
+    if (!bot || !bot.thread) {
+      return c.json({ error: "Agent cible introuvable." }, 404);
+    }
+
+    const whConfig = extractBotInboundWebhookMetadata(
+      (bot.metadata as Record<string, unknown> | null | undefined) ?? undefined,
+    );
+    if (!whConfig.enabled || !whConfig.secretId) {
+      return c.json({ error: "Webhook entrant désactivé pour cet agent." }, 403);
+    }
+
+    const nowMs = Date.now();
+    const recentHits = (webhookRateWindow.get(bot.id) ?? []).filter((ts) => nowMs - ts < 60_000);
+    if (recentHits.length >= whConfig.rateLimitPerMinute) {
+      return c.json({ error: "Plafond de requêtes webhook par minute atteint." }, 429);
+    }
+    recentHits.push(nowMs);
+    webhookRateWindow.set(bot.id, recentHits);
+
+    const secretRow = await prisma.secret.findUnique({ where: { id: whConfig.secretId } });
+    if (!secretRow) {
+      return c.json({ error: "Secret webhook introuvable." }, 403);
+    }
+    const rawSecret = secrets.load(secretRow.ciphertext);
+    const sigCheck = verifyInboundWebhookSignature({
+      secret: rawSecret,
+      signatureHeader: c.req.header("x-rakazo-signature"),
+      rawBody,
+      nowMs,
+    });
+    if (!sigCheck.valid) {
+      recordDiagnosticIncident({
+        severity: "warn",
+        layer: "security_perimeter",
+        code: "WEBHOOK_SIGNATURE_REJECTED",
+        title: `Signature webhook rejetée sur l'agent ${bot.name}`,
+        message: `Motif : ${sigCheck.reason}`,
+        dataDir: env.dataDir,
+        context: { route: `POST /api/webhooks/trigger/${bot.id}`, statusCode: 403, botId: bot.id },
+      });
+      return c.json({ error: `Signature HMAC invalide (${sigCheck.reason}).` }, 403);
+    }
+
+    let parsedBodyJson: unknown;
+    try {
+      parsedBodyJson = JSON.parse(rawBody);
+    } catch {
+      return c.json({ error: "Corps JSON webhook invalide." }, 400);
+    }
+    const parsedPayload = InboundWebhookPayloadSchema.safeParse(parsedBodyJson);
+    if (!parsedPayload.success) {
+      return c.json({ error: "Schéma JSON webhook invalide." }, 400);
+    }
+
+    if (
+      whConfig.allowedSources.length > 0 &&
+      !whConfig.allowedSources.includes(parsedPayload.data.source)
+    ) {
+      return c.json({ error: `Source '${parsedPayload.data.source}' non autorisée.` }, 403);
+    }
+
+    const promptText = buildInboundWebhookPrompt(parsedPayload.data);
+    const sent = await events.sendUserMessage({
+      workspaceId: bot.workspaceId,
+      threadId: bot.thread.id,
+      botId: bot.id,
+      userId: bot.thread.userId,
+      blocks: [{ kind: "text", text: promptText }],
+      prompt: promptText,
+      trigger: "user",
+    });
+    if (sent.runId) {
+      await jobs.enqueue(runContinueJob(sent.runId));
+    }
+    return c.json({ ok: true, runId: sent.runId, seq: sent.seq });
   });
   app.get("/health", (c) => {
     if (httpsProduction) {

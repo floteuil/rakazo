@@ -20,6 +20,11 @@ export {
 } from "./SlashRecipePopover.js";
 
 export {
+  PromptArenaModal,
+  type PromptArenaModalProps,
+} from "./PromptArenaModal.js";
+
+export {
   ChoiceChipsCard,
   type ChoiceChipsCardProps,
   type ChoiceBlock,

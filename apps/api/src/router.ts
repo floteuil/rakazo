@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { implement, ORPCError } from "@orpc/server";
 import {
   type AdapterContext,
@@ -29,6 +29,7 @@ import {
   discoverWorkspaceWorkflowRecipes,
   displayBotWorkspacePath,
   type EncryptedSecretStore,
+  executePromptArena,
   expireComputerControl,
   getConnectorReadinessMap,
   hasActiveComputerControl,
@@ -65,6 +66,7 @@ import {
   type BotInferenceConfig,
   type ComputerStatus,
   DEFAULT_PROMPT_COMPILER_MODEL,
+  extractBotInboundWebhookMetadata,
   extractBotPermissionRules,
   findDuplicateActiveRun,
   isBannedAutoApproveTarget,
@@ -592,6 +594,73 @@ export function createRouter(deps: RouterDeps) {
           },
         }).catch(() => [...SOVEREIGN_WORKFLOW_RECIPES]);
         return { recipes };
+      }),
+      getWebhookStatus: authed.bots.getWebhookStatus.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        const currentMeta =
+          bot.metadata && typeof bot.metadata === "object" && !Array.isArray(bot.metadata)
+            ? (bot.metadata as Record<string, unknown>)
+            : {};
+        return {
+          config: extractBotInboundWebhookMetadata(currentMeta),
+          triggerPath: `/api/webhooks/trigger/${bot.id}`,
+        };
+      }),
+      configureWebhook: authed.bots.configureWebhook.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        const currentMeta =
+          bot.metadata && typeof bot.metadata === "object" && !Array.isArray(bot.metadata)
+            ? (bot.metadata as Record<string, unknown>)
+            : {};
+        const existing = extractBotInboundWebhookMetadata(currentMeta);
+
+        let secretId = existing.secretId;
+        let secretPrefix = existing.secretPrefix;
+        let newSecret: string | undefined;
+
+        if (input.rotateSecret || (input.enabled && !secretId)) {
+          const generated = `rk_whk_${randomBytes(24).toString("hex")}`;
+          const stored = await deps.secrets.put(generated, {
+            operationId: "webhook-secret",
+            traceId: bot.id,
+            workspaceId: context.actor.workspaceId,
+            userId: context.actor.userId,
+            signal: new AbortController().signal,
+          });
+          await deps.prisma.secret.create({
+            data: {
+              id: stored.id,
+              userId: context.actor.userId,
+              workspaceId: context.actor.workspaceId,
+              kind: "webhook",
+              ciphertext: stored.ciphertext,
+            },
+          });
+          secretId = stored.id;
+          secretPrefix = `${generated.slice(0, 12)}…`;
+          newSecret = generated;
+        }
+
+        const nextConfig = {
+          enabled: input.enabled,
+          ...(secretId ? { secretId } : {}),
+          ...(secretPrefix ? { secretPrefix } : {}),
+          defaultMode: input.defaultMode ?? existing.defaultMode,
+          allowedSources: input.allowedSources ?? existing.allowedSources,
+          rateLimitPerMinute: existing.rateLimitPerMinute,
+          updatedAt: new Date().toISOString(),
+        };
+
+        await repos.updateBot(context.actor, {
+          botId: bot.id,
+          metadata: { ...currentMeta, inboundWebhook: nextConfig },
+        });
+
+        return {
+          config: nextConfig,
+          triggerPath: `/api/webhooks/trigger/${bot.id}`,
+          ...(newSecret ? { newSecret } : {}),
+        };
       }),
     },
     threads: {
@@ -2171,6 +2240,13 @@ export function createRouter(deps: RouterDeps) {
         }
         return result;
       }),
+      arena: authed.prompts.arena.handler(async ({ input }) =>
+        executePromptArena(input, {
+          omnirouteBaseUrl: deps.env.omnirouteBaseUrl ?? process.env.OMNIROUTE_BASE_URL,
+          omnirouteApiKey: deps.env.omnirouteApiKey ?? process.env.OMNIROUTE_API_KEY,
+          openRouterApiKey: deps.env.openRouterKey ?? process.env.OPENROUTER_API_KEY,
+        }),
+      ),
     },
     a2a: {
       agentCard: authed.a2a.agentCard.handler(async () =>

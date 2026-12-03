@@ -1,10 +1,18 @@
-import type { MemoryDecisionEntry, PermissionEffect, PermissionRule } from "@rakazo/contracts";
+import type {
+  ExecutionMode,
+  InboundWebhookMetadata,
+  MemoryDecisionEntry,
+  PermissionEffect,
+  PermissionRule,
+} from "@rakazo/contracts";
 import React, { useState } from "react";
 
 export interface BotGovernancePanelsProps {
   rules: readonly PermissionRule[];
   decisions: readonly MemoryDecisionEntry[];
   decisionsLoading?: boolean;
+  webhookConfig?: InboundWebhookMetadata;
+  webhookTriggerPath?: string;
   onAddRule: (input: {
     toolPattern: string;
     argPattern?: string;
@@ -13,6 +21,11 @@ export interface BotGovernancePanelsProps {
   }) => Promise<void>;
   onRemoveRule: (ruleId: string) => Promise<void>;
   onRefreshDecisions?: () => Promise<void>;
+  onConfigureWebhook?: (input: {
+    enabled: boolean;
+    rotateSecret?: boolean;
+    defaultMode?: ExecutionMode;
+  }) => Promise<{ newSecret?: string }>;
 }
 
 const DECISION_BADGE: Record<MemoryDecisionEntry["kind"], { label: string; badgeClass: string }> = {
@@ -57,12 +70,18 @@ export function BotGovernancePanels({
   rules,
   decisions,
   decisionsLoading = false,
+  webhookConfig,
+  webhookTriggerPath,
   onAddRule,
   onRemoveRule,
   onRefreshDecisions,
+  onConfigureWebhook,
 }: BotGovernancePanelsProps) {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [webhookOpen, setWebhookOpen] = useState(false);
+  const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null);
+  const [webhookSaving, setWebhookSaving] = useState(false);
   const [toolPattern, setToolPattern] = useState("");
   const [argPattern, setArgPattern] = useState("");
   const [effect, setEffect] = useState<PermissionEffect>("allow");
@@ -321,6 +340,103 @@ export function BotGovernancePanels({
           </div>
         ) : null}
       </div>
+
+      {/* P3-A : Webhook Entrant Signé HMAC-SHA256 */}
+      {webhookConfig && onConfigureWebhook ? (
+        <div
+          data-testid="inbound-webhook-panel"
+          className="rounded-xl border border-[#26262A] bg-[#141417]"
+        >
+          <button
+            type="button"
+            onClick={() => setWebhookOpen((prev) => !prev)}
+            className="flex w-full items-center justify-between px-3.5 py-2.5 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-[13.5px] font-medium text-[#ECECEE]">
+                Webhook Entrant Signé (HMAC · n8n / Windmill)
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                  webhookConfig.enabled
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-[#222227] text-[#8E8E95]"
+                }`}
+              >
+                {webhookConfig.enabled ? "Actif" : "Inactif"}
+              </span>
+            </div>
+            <span className="text-[11px] text-[#85858A]">{webhookOpen ? "▲" : "▼"}</span>
+          </button>
+
+          {webhookOpen ? (
+            <div className="border-t border-[#232327] px-3.5 py-3 space-y-2.5 text-[12px]">
+              <p className="text-[#85858A]">
+                Permet à n8n, Windmill ou GitHub de réveiller cet agent par{" "}
+                <code>POST {webhookTriggerPath}</code> avec signature{" "}
+                <code>X-Rakazo-Signature: t=&lt;unix&gt;,v1=&lt;hmac_sha256&gt;</code>.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={webhookSaving}
+                  onClick={() => {
+                    setWebhookSaving(true);
+                    void onConfigureWebhook({ enabled: !webhookConfig.enabled })
+                      .then((res) => {
+                        if (res.newSecret) setRevealedWebhookSecret(res.newSecret);
+                      })
+                      .finally(() => setWebhookSaving(false));
+                  }}
+                  className={`rounded-lg border px-3 py-1 font-medium cursor-pointer disabled:opacity-50 ${
+                    webhookConfig.enabled
+                      ? "border-rose-500/35 bg-rose-500/15 text-rose-200"
+                      : "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                  }`}
+                >
+                  {webhookConfig.enabled
+                    ? "Désactiver le webhook"
+                    : "Activer + Générer la clé HMAC"}
+                </button>
+                <button
+                  type="button"
+                  disabled={webhookSaving}
+                  onClick={() => {
+                    setWebhookSaving(true);
+                    void onConfigureWebhook({ enabled: true, rotateSecret: true })
+                      .then((res) => {
+                        if (res.newSecret) setRevealedWebhookSecret(res.newSecret);
+                      })
+                      .finally(() => setWebhookSaving(false));
+                  }}
+                  className="rounded-lg border border-[#2E2E36] bg-[#1C1C22] px-3 py-1 text-[#D4D4DC] hover:bg-[#24242C] cursor-pointer disabled:opacity-50"
+                >
+                  Régénérer la clé HMAC
+                </button>
+              </div>
+
+              {webhookConfig.secretPrefix ? (
+                <div className="text-[#9A9AA3]">
+                  Clé active : <code className="text-[#ECECEE]">{webhookConfig.secretPrefix}</code>{" "}
+                  (stockée chiffrée AES-256-GCM sur le serveur)
+                </div>
+              ) : null}
+
+              {revealedWebhookSecret ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-amber-200">
+                  <div className="font-medium">
+                    Secret HMAC (affiché 1 seule fois — copiez-le maintenant) :
+                  </div>
+                  <code className="mt-1 block break-all font-mono text-[11.5px] text-white">
+                    {revealedWebhookSecret}
+                  </code>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
