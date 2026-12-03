@@ -13,6 +13,11 @@ Rakazo is in beta. Learn more at [rakazo.com](https://rakazo.com).
 
 ## Features
 
+- **Rakazo VibeCode P2 — `/slash` YAML Recipes, `AGENTS.md` Discovery & ACP/A2A Interop**:
+  - **1-Tap `/slash` Recipes & Safe YAML Parser (`workflow-recipes.ts`, `SlashRecipePopover`)**: Built-in `/plan-arch`, `/review-diff`, `/fix-chirurgical`, `/audit-seo`, and `/cr-reunion` commands plus custom workspace `.rakazo/recipes/*.yaml` via `bots.listRecipes`, featuring guided variable forms and automatic `Plan`/`Act` mode switching.
+  - **Hierarchical `AGENTS.md` / `.rakazorules` Discovery (`instruction-discovery.ts`)**: Bounded (`8 KB`), `.rakazoignore`-aware, secret-redacted workspace instruction discovery injected into Block B (`<workspace_instructions>`) plus on-demand `discover_instructions` tool.
+  - **Sovereign ACP / A2A Gateway (`acp-protocol.ts`, `acp-gateway.ts`)**: Authenticated A2A AgentCard (`a2a.agentCard`) and strictly opt-in external ACP runner bridge (`a2a.invokeExternal`, `invoke_acp_agent`) locked fail-closed behind `RAKAZO_ACP_ALLOWLIST` and anti-SSRF filtering.
+  - See [docs/VIBECODE_P2_ARCHITECTURE.md](./docs/VIBECODE_P2_ARCHITECTURE.md) for architecture details.
 - **Rakazo VibeCode P1 — Composable Governance, `.rakazoignore`, Workspace Indexing & Memory Audit**:
   - **`ToolInspectionManager` & Wildcard Permission Rules (`permission-rules.ts`)**: Ordered inspection pipeline enforcing permanent `ExecPolicy` and `Plan` locks above bot/thread wildcard rules (`toolPattern`, optional `argPattern`, `allow | ask | deny`), reinforced by Codex-style `isBannedAutoApproveTarget` blocking silent auto-approval of `bash -c`, `python -c`, `rm`, `git push`, and destructive sovereign tools (`bots.addPermissionRule`, `bots.removePermissionRule`, Web UI `BotGovernancePanels`).
   - **`.rakazoignore`, `workspace_search` (BM25 + Optional Qdrant) & `MemoryDecisions` Audit Trail**: Incremental line-cited workspace search excluding secrets (`.env*`, `*.pem`, `*.key`) and `.rakazoignore` patterns with deterministic `$0.00` BM25 scoring and optional Qdrant 64D vector sync; duplicate memory save guard (`detectDuplicateMemoryContent`) and sanitized audit log (`accepted`, `duplicate_skipped`, `secret_rejected`, `safety_rejected`, `evicted_lru`) via `bots.memoryDecisions` and `memory_decisions` tool.

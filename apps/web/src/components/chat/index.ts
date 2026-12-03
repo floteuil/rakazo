@@ -15,6 +15,11 @@ export {
 } from "./BotGovernancePanels.js";
 
 export {
+  SlashRecipePopover,
+  type SlashRecipePopoverProps,
+} from "./SlashRecipePopover.js";
+
+export {
   ChoiceChipsCard,
   type ChoiceChipsCardProps,
   type ChoiceBlock,

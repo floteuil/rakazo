@@ -466,3 +466,38 @@ export const vibeCodeP1AgentTools: ConnectorTool[] = [
     },
   },
 ];
+
+/**
+ * Outils additifs Rakazo VibeCode P2 injectés dans l'exécuteur (`discover_instructions`
+ * pour `AGENTS.md`/`.rakazorules` et `invoke_acp_agent` strictement opt-in sur liste blanche).
+ */
+export const vibeCodeP2AgentTools: ConnectorTool[] = [
+  {
+    name: "discover_instructions",
+    description:
+      "Discover hierarchical workspace instruction files (`AGENTS.md`, `.rakazorules`, `CLAUDE.md`) bounded cleanly and obeying `.rakazoignore`.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "invoke_acp_agent",
+    description:
+      "Send a task to an allowlisted external ACP / A2A compatible agent (`RAKAZO_ACP_ALLOWLIST`). Strictly fail-closed unless explicitly allowlisted.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        endpointUrl: { type: "string", description: "Allowlisted HTTPS ACP/A2A endpoint URL." },
+        agentId: { type: "string", description: "Target agent identifier on remote endpoint." },
+        prompt: { type: "string", description: "Structured task prompt (secrets redacted)." },
+        executionMode: {
+          type: "string",
+          enum: ["plan", "act"],
+          description: "Target mode requested (defaults to plan).",
+        },
+      },
+      required: ["endpointUrl", "agentId", "prompt"],
+    },
+  },
+];

@@ -1,3 +1,4 @@
+export * from "./acp-gateway.js";
 export * from "./artifacts.js";
 export * from "./background-job-handlers.js";
 export * from "./box-emulator.js";
@@ -34,6 +35,7 @@ export * from "./free-policy-engine.js";
 export * from "./home.js";
 export * from "./host-aware-sandbox.js";
 export * from "./inference-transport.js";
+export * from "./instruction-discovery.js";
 export * from "./job-reconciler.js";
 export * from "./loop-guards.js";
 export * from "./mcp-emulator.js";

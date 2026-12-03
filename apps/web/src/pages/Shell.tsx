@@ -22,6 +22,7 @@ import type {
   ThreadSnapshot,
   VoiceInfo,
   VoiceStatus,
+  WorkflowRecipe,
 } from "@rakazo/contracts";
 import {
   ATTACHMENT_ALLOWED_MIME_TYPES,
@@ -39,6 +40,7 @@ import {
   sanitizeSkillPlaybookContent,
   SOVEREIGN_AGENT_BLUEPRINTS,
   SOVEREIGN_ROUTINE_TEMPLATES,
+  SOVEREIGN_WORKFLOW_RECIPES,
   type SovereignAgentBlueprint,
 } from "@rakazo/contracts";
 import {
@@ -100,6 +102,7 @@ import {
   FileDiffCard,
   MentionPopover,
   MessageActionBar,
+  SlashRecipePopover,
   TimestampBadge,
   ToolActivityAccordion,
 } from "../components/chat";
@@ -277,9 +280,20 @@ export function ShellPage() {
     runs: number;
   } | null>(null);
   const [reactions, setReactions] = useState<Record<string, "up" | "down" | null>>({});
+  const [activeRecipes, setActiveRecipes] = useState<readonly WorkflowRecipe[]>(
+    SOVEREIGN_WORKFLOW_RECIPES,
+  );
   const handleReact = useCallback((msgId: string, reaction: "up" | "down" | null) => {
     setReactions((current) => ({ ...current, [msgId]: reaction }));
   }, []);
+  const activeIdForRecipes = botId ?? bots[0]?.id;
+  useEffect(() => {
+    if (!activeIdForRecipes) return;
+    void rpc.bots
+      .listRecipes({ botId: activeIdForRecipes })
+      .then((res) => setActiveRecipes(res.recipes))
+      .catch(() => setActiveRecipes(SOVEREIGN_WORKFLOW_RECIPES));
+  }, [activeIdForRecipes]);
   const autoBooted = useRef<string | null>(null);
   const routineSavePending = useRef(false);
   const routineRunPending = useRef(false);
@@ -1644,6 +1658,7 @@ export function ShellPage() {
           draftKey={active?.id ? `bot:${active.id}` : "default"}
           enterToSend={enterToSend}
           bots={bots}
+          recipes={activeRecipes}
           executionMode={active?.inference?.executionMode === "plan" ? "plan" : "act"}
           onToggleExecutionMode={
             active
@@ -2755,6 +2770,7 @@ export const Composer = memo(function Composer({
   draftKey = "default",
   enterToSend = true,
   bots = [],
+  recipes = SOVEREIGN_WORKFLOW_RECIPES,
   executionMode = "act",
   onToggleExecutionMode,
   running,
@@ -2779,6 +2795,7 @@ export const Composer = memo(function Composer({
   draftKey?: string;
   enterToSend?: boolean;
   bots?: Bot[];
+  recipes?: readonly WorkflowRecipe[];
   executionMode?: ExecutionMode;
   onToggleExecutionMode?: (mode: ExecutionMode) => Promise<void>;
   running: boolean;
@@ -2803,6 +2820,8 @@ export const Composer = memo(function Composer({
   const [showMention, setShowMention] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [showSlash, setShowSlash] = useState(false);
+  const [slashQuery, setSlashQuery] = useState("");
   const [modeSwitching, setModeSwitching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -2810,11 +2829,13 @@ export const Composer = memo(function Composer({
     return subscribeComposerDraftAccepted(draftKey, (text) => {
       setDraft((current) => (current === text ? "" : current));
       setShowMention(false);
+      setShowSlash(false);
     });
   }, [draftKey]);
 
   useEffect(() => {
     setDraft(readComposerDraft(draftKey));
+    setShowSlash(false);
   }, [draftKey]);
 
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
@@ -2868,6 +2889,16 @@ export const Composer = memo(function Composer({
       setMentionIndex(0);
     } else {
       setShowMention(false);
+    }
+    const slashMatch = /^\/([^\s]*)$/.exec(val);
+    if (slashMatch) {
+      setShowSlash(true);
+      setSlashQuery(slashMatch[1] ?? "");
+    } else if (val === "") {
+      setShowSlash(false);
+      setSlashQuery("");
+    } else if (showSlash && !val.startsWith("/")) {
+      setShowSlash(false);
     }
   }
 
@@ -3029,6 +3060,27 @@ export const Composer = memo(function Composer({
             onClose={() => setShowMention(false)}
           />
         ) : null}
+        {showSlash ? (
+          <SlashRecipePopover
+            query={slashQuery}
+            recipes={recipes}
+            onApplyRecipe={({ prompt, recommendedMode }) => {
+              writeComposerDraft(draftKey, prompt);
+              setDraft(prompt);
+              setShowSlash(false);
+              setSlashQuery("");
+              if (onToggleExecutionMode && recommendedMode !== executionMode) {
+                setModeSwitching(true);
+                void onToggleExecutionMode(recommendedMode).finally(() => setModeSwitching(false));
+              }
+              inputRef.current?.focus();
+            }}
+            onClose={() => {
+              setShowSlash(false);
+              setSlashQuery("");
+            }}
+          />
+        ) : null}
         <div className="flex w-full items-center gap-2 sm:gap-3.5 rounded-full border border-[#202023] bg-[#131315] py-1.5 px-2 sm:py-[9px] sm:pr-2.5 sm:pl-3 shadow-sm">
           <input
             ref={fileInputRef}
@@ -3046,6 +3098,24 @@ export const Composer = memo(function Composer({
             className="grid h-9 w-9 sm:h-[34px] sm:w-[34px] shrink-0 place-items-center rounded-full border border-[#26262A] text-[#9A9AA0] hover:bg-[#1C1C1F] hover:text-white transition-colors disabled:opacity-40 cursor-pointer"
           >
             <Plus size={17} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            data-testid="slash-recipe-trigger"
+            aria-label="Recettes rapides (/)"
+            title="Commandes & Recettes rapides (/)"
+            disabled={disabled}
+            onClick={() => {
+              setSlashQuery("");
+              setShowSlash((prev) => !prev);
+            }}
+            className={`grid h-9 w-9 sm:h-[34px] sm:w-[34px] shrink-0 place-items-center rounded-full border text-[13px] font-mono font-semibold transition-colors disabled:opacity-40 cursor-pointer ${
+              showSlash
+                ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
+                : "border-[#26262A] text-[#9A9AA0] hover:bg-[#1C1C1F] hover:text-white"
+            }`}
+          >
+            /
           </button>
           <input
             ref={inputRef}

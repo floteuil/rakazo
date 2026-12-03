@@ -45,7 +45,13 @@ import {
   VoiceStatusSchema,
 } from "./domain.js";
 import { ProductEventSchema } from "./events.js";
+import {
+  A2AAgentCardSchema,
+  AcpExternalInvokeRequestSchema,
+  AcpExternalInvokeResultSchema,
+} from "./acp-protocol.js";
 import { MemoryDecisionEntrySchema } from "./memory-decisions.js";
+import { WorkflowRecipeSchema } from "./workflow-recipes.js";
 import {
   PermissionEffectSchema,
   PermissionRuleSchema,
@@ -173,6 +179,9 @@ export const appContract = {
     removePermissionRule: oc
       .input(z.object({ botId: Id, ruleId: z.string().min(1) }))
       .output(z.object({ rules: z.array(PermissionRuleSchema) })),
+    listRecipes: oc
+      .input(z.object({ botId: Id }))
+      .output(z.object({ recipes: z.array(WorkflowRecipeSchema) })),
   },
   threads: {
     get: oc.input(z.object({ botId: Id })).output(ThreadSnapshotSchema),
@@ -446,6 +455,10 @@ export const appContract = {
   },
   prompts: {
     compile: oc.input(PromptCompileInputSchema).output(PromptCompileOutputSchema),
+  },
+  a2a: {
+    agentCard: oc.output(A2AAgentCardSchema),
+    invokeExternal: oc.input(AcpExternalInvokeRequestSchema).output(AcpExternalInvokeResultSchema),
   },
 };
 

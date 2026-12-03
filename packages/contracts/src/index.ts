@@ -1,3 +1,4 @@
+export * from "./acp-protocol.js";
 export * from "./approval-outcomes.js";
 export * from "./attachments.js";
 export * from "./cold-cache-pruning.js";
@@ -32,3 +33,4 @@ export * from "./sovereign-skills-catalog.js";
 export * from "./standing-rules.js";
 export * from "./tool-repair.js";
 export * from "./untrusted-envelope.js";
+export * from "./workflow-recipes.js";

@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Rakazo VibeCode P2 (`/slash` YAML Recipes, Hierarchical `AGENTS.md` Discovery & ACP/A2A Gateway)**:
+  - **1-Tap `/slash` Workflow Recipes (`workflow-recipes.ts`)**: 5 built-in workflows (`/plan-arch`, `/review-diff`, `/fix-chirurgical`, `/audit-seo`, `/cr-reunion`) plus custom `.rakazo/recipes/*.yaml` support via safe YAML parser, `bots.listRecipes`, and responsive `SlashRecipePopover` composer integration with automatic `Plan`/`Act` switching.
+  - **Hierarchical `AGENTS.md` / `.rakazorules` (`instruction-discovery.ts`)**: Automatic bounded discovery (`8 KB` max) respecting `.rakazoignore` & secret masking in Block B + `discover_instructions` tool.
+  - **Sovereign ACP / A2A Interoperability (`acp-protocol.ts`, `acp-gateway.ts`)**: Authenticated `a2a.agentCard`, opt-in `a2a.invokeExternal` & `invoke_acp_agent` strictly fail-closed on `RAKAZO_ACP_ALLOWLIST` with HTTPS & anti-SSRF enforcement.
+  - Documentation added in `docs/VIBECODE_P2_ARCHITECTURE.md`.
 - **Rakazo VibeCode P1 (`ToolInspectionManager` Wildcard Rules, `.rakazoignore`, `workspace_search`, `MemoryDecisions` & Post-Patch Verify)**:
   - **Composable `ToolInspectionManager` & Wildcard Permission Rules (`permission-rules.ts`)**: Glob wildcard rules per bot/thread (`toolPattern`, `argPattern`, `allow | ask | deny`) with strict precedence (`ExecPolicy` & `Plan` never bypassable) and Codex `isBannedAutoApproveTarget` guard preventing silent auto-approval of `bash -c`, `python -c`, `rm`, `git push`, or critical tools. Managed via `bots.addPermissionRule` / `bots.removePermissionRule` and the Web UI governance panel.
   - **`.rakazoignore` + `workspace_search` (BM25 + Optional Qdrant) & `MemoryDecisions` Audit (`memory-decisions.ts`)**: Line-cited workspace search respecting `.rakazoignore` & secret exclusions with `$0.00` BM25 + optional Qdrant sync, duplicate memory prevention (`detectDuplicateMemoryContent`), isolated `.rakazo/memory-decisions.json` audit trail (`bots.memoryDecisions`, `memory_decisions` tool, and Web UI audit viewer).

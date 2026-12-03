@@ -75,7 +75,14 @@ import {
   recordPromptExecutionLogAsync,
   type ThreadEvents,
 } from "@rakazo/db";
-import { builtinAgentTools, vibeCodeP0AgentTools, vibeCodeP1AgentTools } from "./builtin-tools.js";
+import { invokeAcpExternalAgent } from "./acp-gateway.js";
+import {
+  builtinAgentTools,
+  vibeCodeP0AgentTools,
+  vibeCodeP1AgentTools,
+  vibeCodeP2AgentTools,
+} from "./builtin-tools.js";
+import { discoverWorkspaceInstructions } from "./instruction-discovery.js";
 import { archiveSpawnedBot, spawnBot } from "./child-bots.js";
 import {
   collectLogIds,
@@ -169,6 +176,7 @@ const READ_ONLY_AGENT_TOOLS = new Set([
   "repo_map",
   "workspace_search",
   "memory_decisions",
+  "discover_instructions",
   "request_takeover",
   "run_subagent",
   "web_search",
@@ -300,6 +308,8 @@ const BUILTIN_SYSTEM_PLATFORM_FALLBACK: Readonly<Record<string, string>> = {
   code_mode_run: "list_files",
   workspace_search: "read_file",
   memory_decisions: "list_files",
+  discover_instructions: "read_file",
+  invoke_acp_agent: "web_scrape",
 };
 
 export function isToolPermitted(toolName: string, mcpConfig?: BotMcpConfig | null): boolean {
@@ -849,11 +859,17 @@ export function createRunExecutor(deps: ExecutorDeps) {
         const graphical =
           computer.kind !== "desktop" && deps.sandbox.describe().capabilities.graphical;
         const builtins = graphical
-          ? [...builtinAgentTools, ...vibeCodeP0AgentTools, ...vibeCodeP1AgentTools]
+          ? [
+              ...builtinAgentTools,
+              ...vibeCodeP0AgentTools,
+              ...vibeCodeP1AgentTools,
+              ...vibeCodeP2AgentTools,
+            ]
           : [
               ...builtinAgentTools.filter((tool) => !GRAPHICAL_AGENT_TOOLS.has(tool.name)),
               ...vibeCodeP0AgentTools,
               ...vibeCodeP1AgentTools,
+              ...vibeCodeP2AgentTools,
             ];
         const allDiscovered = [
           ...builtins,
@@ -1347,6 +1363,47 @@ export function createRunExecutor(deps: ExecutorDeps) {
               total: decisions.length,
               entries: decisions.slice(-limit).reverse(),
             };
+          }
+          if (name === "discover_instructions") {
+            return discoverWorkspaceInstructions({
+              listFiles: async (relPath) => {
+                const entries = await deps.sandbox.listFiles(
+                  computer,
+                  resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                  context,
+                );
+                return entries.map((entry) => ({
+                  ...entry,
+                  path: displayBotWorkspacePath(computerMode, bot.id, relPath, entry.path),
+                }));
+              },
+              readFile: async (relPath) => {
+                try {
+                  const bytes = await deps.sandbox.readFile(
+                    computer,
+                    resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                    context,
+                    { maxBytes: 45_000 },
+                  );
+                  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+                } catch {
+                  return null;
+                }
+              },
+            });
+          }
+          if (name === "invoke_acp_agent") {
+            return finish(
+              await invokeAcpExternalAgent(
+                {
+                  endpointUrl: String(args.endpointUrl ?? ""),
+                  agentId: String(args.agentId ?? "external"),
+                  prompt: String(args.prompt ?? ""),
+                  executionMode: args.executionMode === "act" ? "act" : "plan",
+                },
+                { signal: context.signal },
+              ),
+            );
           }
           if (name === "code_mode_run") {
             const code = String(args.code ?? "");
@@ -2099,6 +2156,37 @@ export function createRunExecutor(deps: ExecutorDeps) {
         const learnedSkillsDoc = await loadBotLearnedSkillsDocument(deps.memory, bot.id, context);
         const learnedSkillsPrompt = formatLearnedSkillsIndexPrompt(learnedSkillsDoc);
         const skillsPrompt = formatSkillsPrompt(activeBotSkills);
+        const discoveredWorkspaceInstructions = isToolPermitted("read_file", mcpConfig)
+          ? await discoverWorkspaceInstructions({
+              listFiles: async (relPath) => {
+                const entries = await deps.sandbox.listFiles(
+                  computer,
+                  resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                  context,
+                );
+                return entries.map((entry) => ({
+                  ...entry,
+                  path: displayBotWorkspacePath(computerMode, bot.id, relPath, entry.path),
+                }));
+              },
+              readFile: async (relPath) => {
+                try {
+                  const bytes = await deps.sandbox.readFile(
+                    computer,
+                    resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                    context,
+                    { maxBytes: 45_000 },
+                  );
+                  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+                } catch {
+                  return null;
+                }
+              },
+            }).catch(() => ({ files: [], promptBlock: undefined }))
+          : { files: [], promptBlock: undefined };
+        const workspaceInstructionsPrompt = discoveredWorkspaceInstructions.promptBlock
+          ? redactSecrets(discoveredWorkspaceInstructions.promptBlock, runSecrets)
+          : undefined;
         const taskPrompt = [task.prompt, attachedFilesPrompt].filter(Boolean).join("\n\n");
         const invokedSkill = savedSkills.find((skill) =>
           promptInvokesSkill(taskPrompt, skill.name || skill.goal),
@@ -2185,6 +2273,7 @@ export function createRunExecutor(deps: ExecutorDeps) {
                 taughtSkillsLine,
                 learnedSkillsPrompt,
                 skillsPrompt,
+                workspaceInstructionsPrompt,
               ]
                 .filter((instruction): instruction is string => Boolean(instruction))
                 .join("\n\n"),

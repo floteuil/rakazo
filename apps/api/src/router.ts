@@ -26,12 +26,14 @@ import {
   createVoiceProvider,
   deleteSupermemoryContainer,
   destroyBot,
+  discoverWorkspaceWorkflowRecipes,
   displayBotWorkspacePath,
   type EncryptedSecretStore,
   expireComputerControl,
   getConnectorReadinessMap,
   hasActiveComputerControl,
   inspectOpenRouterModel,
+  invokeAcpExternalAgent,
   isSupermemoryEnabled,
   listPiCatalog,
   type PiOAuthLogins,
@@ -59,6 +61,7 @@ import {
   type Actor,
   analyzeSentinelTelemetry,
   appContract,
+  buildRakazoA2AAgentCard,
   type BotInferenceConfig,
   type ComputerStatus,
   DEFAULT_PROMPT_COMPILER_MODEL,
@@ -68,6 +71,7 @@ import {
   type Me,
   type MessageBlock,
   type PermissionRule,
+  SOVEREIGN_WORKFLOW_RECIPES,
   type TelemetryLogEntry,
   type ThreadSnapshot,
 } from "@rakazo/contracts";
@@ -552,6 +556,42 @@ export function createRouter(deps: RouterDeps) {
           metadata: { ...currentMeta, permissionRules: updatedRules },
         });
         return { rules: updatedRules };
+      }),
+      listRecipes: authed.bots.listRecipes.handler(async ({ context, input }) => {
+        const bot = await repos.getBot(context.actor, input.botId);
+        if (!bot.computer || bot.computer.state !== "running" || !bot.computer.providerRef) {
+          return { recipes: [...SOVEREIGN_WORKFLOW_RECIPES] };
+        }
+        const computerMode = parseComputerMode(bot.computer.scope);
+        const computerRef = toComputerRef(bot.computer);
+        const ctx = computerContext(context.actor, bot.id, "list-recipes");
+        const recipes = await discoverWorkspaceWorkflowRecipes({
+          listFiles: async (relPath) => {
+            const entries = await deps.sandbox.listFiles(
+              computerRef,
+              resolveBotWorkspacePath(computerMode, bot.id, relPath),
+              ctx,
+            );
+            return entries.map((entry) => ({
+              ...entry,
+              path: displayBotWorkspacePath(computerMode, bot.id, relPath, entry.path),
+            }));
+          },
+          readFile: async (relPath) => {
+            try {
+              const bytes = await deps.sandbox.readFile(
+                computerRef,
+                resolveBotWorkspacePath(computerMode, bot.id, relPath),
+                ctx,
+                { maxBytes: 24_000 },
+              );
+              return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+            } catch {
+              return null;
+            }
+          },
+        }).catch(() => [...SOVEREIGN_WORKFLOW_RECIPES]);
+        return { recipes };
       }),
     },
     threads: {
@@ -2131,6 +2171,14 @@ export function createRouter(deps: RouterDeps) {
         }
         return result;
       }),
+    },
+    a2a: {
+      agentCard: authed.a2a.agentCard.handler(async () =>
+        buildRakazoA2AAgentCard({ baseUrl: deps.env.webOrigin }),
+      ),
+      invokeExternal: authed.a2a.invokeExternal.handler(async ({ input }) =>
+        invokeAcpExternalAgent(input),
+      ),
     },
   });
 }
